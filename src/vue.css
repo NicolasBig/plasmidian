@@ -1,0 +1,106 @@
+/* styles.css du plugin : chargé dans le document d'Obsidian, pas dans le shadow root.
+   Il n'a donc qu'un seul travail — donner à la vue une hauteur, pour que le height:100%
+   de l'hôte ait un sens. Tout le reste de la mise en page est dans le shadow. */
+.workspace-leaf-content[data-type="plasmidian"] .view-content {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.plasmidian-hote {
+  flex: 1;
+  min-height: 0;
+}
+
+/* La carte d'un bloc ```plasmide dans une note : elle prend la largeur du texte et garde
+   ses proportions. Le SVG arrive avec ses width/height d'origine, qu'on lui retire. */
+.plasmidian-carte svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: var(--radius-s);
+}
+
+/* Un bloc ```alignement : aussi haut que son contenu, sur le fond de la note. */
+.plasmidian-alignement {
+  display: block;
+  height: auto;
+  background: transparent;
+}
+
+/* L'aperçu au survol d'un lien vers un fichier de plasmide : une vignette qui suit la
+   souris, posée au-dessus de tout, et qui ne reçoit aucun clic. */
+.plasmidian-apercu {
+  position: fixed;
+  z-index: var(--layer-popover);
+  pointer-events: none;
+  width: 320px;
+  padding: 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-primary);
+  box-shadow: var(--shadow-s);
+}
+.plasmidian-apercu svg { width: 100%; height: auto; display: block }
+.plasmidian-apercu p {
+  margin: 6px 2px 0;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+/* Le tableau d'import : une ligne par plasmide, une colonne étroite par détenteur. La
+   fenêtre s'élargit avec le nombre de colonnes, mais pas au-delà de l'écran. */
+.modal.plasmidian-import {
+  width: min(58rem, 92vw);
+  max-width: 92vw;
+}
+.plasmidian-grille {
+  max-height: 60vh;
+  overflow: auto;
+  margin-top: 0.5em;
+}
+.plasmidian-grille table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.plasmidian-grille th,
+.plasmidian-grille td {
+  text-align: left;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  vertical-align: middle;
+}
+.plasmidian-grille thead th {
+  position: sticky;
+  top: 0;
+  background: var(--background-primary);
+  white-space: nowrap;
+}
+/* La ligne « pour tous » coche une colonne entière et remplit toutes les provenances d'un
+   coup. Teintée, elle se distingue des plasmides, qui sont les lignes ordinaires — sans
+   quoi on la prend pour le premier d'entre eux et on ne s'en sert jamais. */
+.plasmidian-grille tbody:first-of-type tr { background: var(--background-secondary) }
+.plasmidian-grille tbody:first-of-type td {
+  border-bottom: 2px solid var(--background-modifier-border);
+}
+/* Le numéro : le chiffre compte, le tiret dit seulement qu'il n'y en a pas. */
+.plasmidian-grille td.code { font-variant-numeric: tabular-nums }
+.plasmidian-grille td.code:not(:has(span:not(:empty))) { color: var(--text-faint) }
+
+/* Les colonnes de détenteurs : juste la place de la case, centrée sous son nom. */
+.plasmidian-grille th.ou,
+.plasmidian-grille td.ou {
+  text-align: center;
+  width: 1%;
+  white-space: nowrap;
+}
+/* La provenance : assez large pour un nom, pas plus — la place va au nom du fichier. */
+.plasmidian-grille tbody td:nth-child(2) { width: 14rem }
+.plasmidian-grille input[type="text"] { width: 100% }
+.plasmidian-grille input[type="checkbox"] { margin: 0 }
+.plasmidian-grille th button {
+  padding: 0 8px;
+  line-height: 1.4;
+}

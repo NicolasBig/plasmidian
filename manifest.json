@@ -1,0 +1,9 @@
+{
+  "id": "plasmidian",
+  "name": "Plasmidian",
+  "version": "0.3.2",
+  "minAppVersion": "1.5.0",
+  "description": "Plasmid DNA workbench in Obsidian: maps, sequences, restriction enzymes, gels, primers read from your notes, cloning, CRISPR, alignments.",
+  "author": "Nicolas Bigot",
+  "isDesktopOnly": true
+}

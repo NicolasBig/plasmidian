@@ -1,0 +1,8 @@
+dist/
+node_modules/
+.DS_Store
+rebase/
+
+# Construits par atelier/scripts/construire.mjs et par les tests de l'Atelier.
+atelier/index.html
+atelier/tests/.langue.txt

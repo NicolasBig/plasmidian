@@ -1,0 +1,2299 @@
+<!doctype html><meta charset=utf8><title>Banc d'essai — Atelier Plasmide dans Obsidian</title>
+<!-- Banc d'essai : un faux Obsidian, dans un vrai navigateur.
+     Il reproduit ce qui compte pour la maquette : les variables CSS du thème, la classe
+     theme-dark / theme-light sur body, les extensions DOM d'Obsidian utilisées par le
+     plugin, et le module « obsidian ». Rien d'autre.
+     Ouvrir ce fichier, lire window.RESULTATS (ou le tableau affiché). -->
+<style>
+  body{margin:0;font:13px -apple-system,sans-serif;display:flex;flex-direction:column;height:100vh}
+  body.theme-light{--background-primary:#fff;--background-primary-alt:#f5f6f8;--background-secondary:#f2f3f5;
+    --background-secondary-alt:#e3e5e8;--background-modifier-border:#ddd;--text-normal:#222;--text-muted:#5c5c5c;
+    --text-faint:#999;--text-selection:rgba(123,108,217,.22);--interactive-accent:#7b6cd9;--text-on-accent:#fff;--text-success:#197300;--text-error:#b00;
+    --font-interface:-apple-system,sans-serif;--font-monospace:ui-monospace,monospace;background:#fff;color:#222}
+  body.theme-dark{--background-primary:#1e1e1e;--background-primary-alt:#161616;--background-secondary:#161616;
+    --background-secondary-alt:#000;--background-modifier-border:#333;--text-normal:#dcddde;--text-muted:#999;
+    --text-faint:#666;--text-selection:rgba(138,127,212,.30);--interactive-accent:#8a7fd4;--text-on-accent:#fff;--text-success:#44cf6e;--text-error:#fb464c;
+    --font-interface:-apple-system,sans-serif;--font-monospace:ui-monospace,monospace;background:#1e1e1e;color:#dcddde}
+  #barre{flex:none;padding:6px;border-bottom:1px solid var(--background-modifier-border)}
+  .workspace-leaf-content{flex:1;min-height:0;display:flex;flex-direction:column}
+  #rapport{position:fixed;right:8px;bottom:8px;max-height:60vh;overflow:auto;background:var(--background-primary);
+    border:1px solid var(--background-modifier-border);padding:8px;font:11px ui-monospace,monospace;white-space:pre;z-index:9}
+</style>
+<body class="theme-light">
+<div id="barre">
+  <button id="basculer">theme-dark / theme-light</button>
+  <span id="etat"></span>
+</div>
+<div class="workspace-leaf-content" data-type="atelier-plasmide"><div class="view-content"></div></div>
+<link rel="stylesheet" href="../dist/styles.css">
+<div id="rapport"></div>
+<script>
+// --- extensions DOM d'Obsidian utilisées par le plugin
+HTMLElement.prototype.createDiv = function (o) {
+  const d = document.createElement('div');
+  if (o && o.cls) d.className = o.cls;
+  this.appendChild(d); return d;
+};
+// --- instrumentation : où atterrit chaque écouteur ? C'est la mesure du point 2.
+window.POSES = { document: [], fenetre: [], racine: [] };
+const docAEL = Document.prototype.addEventListener;
+Document.prototype.addEventListener = function (t, f, o) { if (this === document) POSES.document.push(t); return docAEL.call(this, t, f, o) };
+const winAEL = window.addEventListener.bind(window);
+window.addEventListener = function (t, f, o) { POSES.fenetre.push(t); return winAEL(t, f, o) };
+const srAEL = ShadowRoot.prototype.addEventListener;
+ShadowRoot.prototype.addEventListener = function (t, f, o) { POSES.racine.push(t); return srAEL.call(this, t, f, o) };
+// --- faux module « obsidian »
+// nom distinct : main.js déclare « const obsidian », on ne peut pas le redéclarer ici.
+var FAUX_OBSIDIAN = {
+  Plugin: class { constructor(app){ this.app = app } registerView(){} registerExtensions(e){ (window.EXTENSIONS ||= []).push(...e) } addCommand(c){ window.COMMANDES = (window.COMMANDES || []).filter(x => x.id !== c.id).concat(c); return c } addRibbonIcon(i, nom){ const e = document.createElement('div'); e.setAttribute('aria-label', nom); return e } addSettingTab(t){ window.ONGLET_REGLAGES = t } registerEvent(r){ (this._d ||= []).push(r) } async loadData(){ return null } async saveData(){} register(f){ (this._d ||= []).push(f) } registerDomEvent(cible, ev, fn){ cible.addEventListener(ev, fn); (window.DOM_EVENTS ||= []).push(ev) } registerMarkdownCodeBlockProcessor(langue, fn){ (window.BLOCS ||= {})[langue] = fn } },
+  PluginSettingTab: class { constructor(app, plugin){ this.app = app; this.plugin = plugin; this.containerEl = document.createElement('div') } },
+  // Les lignes de reglages, enregistrees avec leurs controles : c'est tout ce que
+  // l'utilisateur voit du plugin en dehors de la vue, et il n'y avait rien pour le mesurer.
+  Setting: class {
+    constructor(c){ this.c = c; this.nom = ''; this.desc = ''; this.titre = false; this.controles = []; (window.OPTIONS ||= []).push(this) }
+    setName(n){ this.nom = String(n ?? ''); return this }
+    setDesc(d){ this.desc = String(d ?? ''); return this }
+    setHeading(){ this.titre = true; return this }
+    addText(cb){ const c = { type: 'texte', setValue(v){ this.valeur = v; return this }, setPlaceholder(){ return this }, onChange(f){ this.change = f; return this } }; cb(c); this.controles.push(c); return this }
+    addTextArea(cb){ return this.addText(cb) }
+    addDropdown(cb){ const c = { type: 'liste', options: {}, addOption(k, l){ this.options[k] = l; return this }, setValue(v){ this.valeur = v; return this }, onChange(f){ this.change = f; return this } }; cb(c); this.controles.push(c); return this }
+    addToggle(cb){ const c = { type: 'bascule', setValue(v){ this.valeur = v; return this }, onChange(f){ this.change = f; return this } }; cb(c); this.controles.push(c); return this }
+    addColorPicker(cb){ const c = { type: 'couleur', setValue(v){ this.valeur = v; return this }, onChange(f){ this.change = f; return this } }; cb(c); this.controles.push(c); return this }
+    addButton(cb){ const c = { type: 'bouton', setButtonText(x){ this.texte = x; return this }, onClick(f){ this.clic = f; return this } }; cb(c); this.controles.push(c); return this }
+  },
+  FileView: class {
+    constructor(leaf){ this.leaf = leaf; this.contentEl = leaf; this.app = window.FAUSSE_APP; this._d = [] }
+    register(f){ this._d.push(f) }
+    addAction(icon, titre, cb){ const b = document.createElement('button'); b.dataset.icon = icon; b.title = titre; b.onclick = cb; window.ACTIONS.push(b); return b }
+  },
+  // Le panneau de droite est une ItemView : meme forme, sans fichier.
+  ItemView: class {
+    constructor(leaf){ this.leaf = leaf; this.contentEl = leaf; this.app = window.FAUSSE_APP; this._d = [] }
+    register(f){ this._d.push(f) }
+    addAction(icon, titre, cb){ const b = document.createElement('button'); b.dataset.icon = icon; b.title = titre; b.onclick = cb; window.ACTIONS.push(b); return b }
+  },
+  TFolder: class {},
+  // Obsidian donne TFile a cote de TFolder ; le plugin s'en sert pour refuser d'ecrire
+  // une propriete sur autre chose qu'une note.
+  TFile: class { constructor(o) { Object.assign(this, o) } },
+  // Obsidian donne parseYaml aux plugins ; le banc en a besoin pour les memes fichiers.
+  parseYaml: txt => window.MINI_YAML(txt),
+  // addIcon : Obsidian garde le dessin sous son nom et le ressort partout ou ce nom
+  // est demande. Le banc le garde pareil, pour pouvoir le regarder.
+  addIcon: (nom, svg) => { (window.ICONES = window.ICONES || {})[nom] = svg },
+  Notice: class { constructor(m){ window.NOTICES.push(m); this.setMessage = () => this; this.hide = () => {} } },
+  // Obsidian ouvre les fenetres surgissantes avec Modal, et ajoute createEl/empty a
+  // HTMLElement. Le banc imite les deux, sinon le bilan d'ecriture ne peut pas se
+  // construire ici — et c'est justement ce qu'on veut mesurer.
+  Modal: class {
+    // Obsidian donne modalEl (la fenetre) a cote de contentEl (son contenu) : la largeur
+    // se pose sur la premiere.
+    constructor(app){
+      this.app = app;
+      this.modalEl = document.createElement('div');
+      this.modalEl.className = 'modal';
+      this.contentEl = this.modalEl.appendChild(document.createElement('div'));
+    }
+    open(){ window.MODALS.push(this); this.onOpen && this.onOpen() }
+    close(){ this.onClose && this.onClose() }
+  },
+  Menu: class { constructor(){ this.items = [] } addItem(cb){ const i = { setTitle(t){ this.t = t; return this }, setChecked(v){ this.c = v; return this }, onClick(f){ this.f = f; return this } }; cb(i); this.items.push(i); return this } showAtMouseEvent(){ window.DERNIER_MENU = this } },
+};
+// Un YAML minimal, juste ce qu'une Base contient : des listes, des maps, des chaines.
+window.MINI_YAML = function (txt) {
+  const lignes = String(txt).split('\n').filter(l => l.trim() && !/^\s*#/.test(l));
+  let i = 0;
+  const ind = l => l.match(/^ */)[0].length;
+  const val = x => {
+    const v = String(x).trim();
+    if (/^".*"$/.test(v) || /^'.*'$/.test(v)) return v.slice(1, -1);
+    if (v === 'true') return true;
+    if (v === 'false') return false;
+    if (/^-?\d+(\.\d+)?$/.test(v)) return Number(v);
+    return v;
+  };
+  function bloc(n) {
+    if (i < lignes.length && ind(lignes[i]) === n && /^\s*- /.test(lignes[i])) {
+      const out = [];
+      while (i < lignes.length && ind(lignes[i]) === n && /^\s*- /.test(lignes[i])) {
+        const reste = lignes[i].slice(n + 2);
+        if (/^[\w.$-]+\s*:/.test(reste)) { lignes[i] = ' '.repeat(n + 2) + reste; out.push(bloc(n + 2)) }
+        else { i++; out.push(val(reste)) }
+      }
+      return out;
+    }
+    const o = {};
+    while (i < lignes.length && ind(lignes[i]) === n && !/^\s*- /.test(lignes[i])) {
+      const m = lignes[i].trim().match(/^([^:]+):\s*(.*)$/);
+      if (!m) { i++; continue }
+      i++;
+      if (m[2] !== '') o[m[1].trim()] = val(m[2]);
+      else o[m[1].trim()] = (i < lignes.length && ind(lignes[i]) > n) ? bloc(ind(lignes[i])) : null;
+    }
+    return o;
+  }
+  return bloc(ind(lignes[0] || ''));
+};
+HTMLElement.prototype.setText = function (v) { this.textContent = v; return this };
+HTMLElement.prototype.createEl = function (tag, o) {
+  o = o || {};
+  const e = document.createElement(tag);
+  if (o.text != null) e.textContent = o.text;
+  if (o.cls) e.className = o.cls;
+  if (o.href) e.setAttribute('href', o.href);
+  // Obsidian passe « type » et « attr » a l'element ; sans ca une case a cocher du banc
+  // etait un champ texte, et « input[type=checkbox] » ne trouvait rien.
+  if (o.type) e.setAttribute('type', o.type);
+  if (o.attr) for (const [k, v] of Object.entries(o.attr)) e.setAttribute(k, v);
+  if (o.value != null) e.value = o.value;
+  this.append(e);
+  return e;
+};
+HTMLElement.prototype.empty = function () { while (this.firstChild) this.firstChild.remove() };
+// Obsidian ajoute addClass / removeClass a HTMLElement.
+HTMLElement.prototype.addClass = function (...c) { this.classList.add(...c) };
+HTMLElement.prototype.removeClass = function (...c) { this.classList.remove(...c) };
+window.ACTIONS = []; window.NOTICES = []; window.OUVERTS = []; window.MODALS = []; window.FICHIERS_BIN = {}; window.LECTURES_BIN = 0;
+// Un faux coffre calqué sur le vrai : une note = un oligo, le sens donné par le champ
+// rempli. On garde les trois cas tordus relevés dans Material/Primers : espaces de
+// groupement (dont des insécables), séquence tronquée par des points de suspension, et
+// note sans aucune séquence.
+window.NOTES = [
+  ['Material/Primers/Alice_Oligos/Vector_opening_GST.R.md', { Number: 191, Usage: 'Cloning / Insert', Location: ['Oligo_box_3'], 'Forward sequence': '', 'Reverse sequence': 'GATTAAAGTACGCCGTTCGGAT' }],
+  ['Material/Primers/Bob_Oligos/M13F.md', { Number: 7, Usage: 'Séquençage', Location: ['Oligo_box_1'], 'Forward sequence': 'gtaaaacgacggccagt', 'Reverse sequence': '' }],
+  ['Material/Primers/Bob_Oligos/Forward pUC19_RHA.md', { Number: 42, 'Forward sequence': 'TCG AGT\u00a0ACG CCA AGA GCG GAC GCG CCT CTT GCA', 'Reverse sequence': '' }],
+  ['Material/Primers/Former_Primers/F-HA-HOM1.md', { Number: 3, 'Forward sequence': 'CGACCCCTGGACCTGAGGC\u2026TTCCACCATGATCTTTACCC', 'Reverse sequence': '' }],
+  ['Material/Primers/Former_Primers/Bckg 28S F.md', { Number: 9, 'Forward sequence': '', 'Reverse sequence': '' }],
+  ['Antibodies/Content/ARH3.md', { 'Forward sequence': 'AAAAAACCCCCCGGGGGG' }],   // hors dossier : ignorée
+  // Des fiches de stock, calquées sur l'enzymothèque réelle : nom Fermentas avec
+  // l'isoschizomère entre parenthèses, un stock sans biochimie, et les trois cas tordus —
+  // raccrochage par la parenthèse, enzyme qui n'est plus en vente, fiche sans nom REBASE.
+  ['Material/Enzymes/Enzymothèque-Institut/AatII.md', { Name: 'AatII', Type: 'Restriction enzyme', Box: 'A', Position: 1, Price_code: 'E', Status: 'available', Brand: 'Fermentas FastDigest®' }],
+  ['Material/Enzymes/Enzymothèque-Institut/Bme1580I (BseSI).md', { Name: 'Bme1580I (BseSI)', Box: 'A', Position: 24, Status: 'available' }],
+  ['Material/Enzymes/Enzymothèque-Institut/SanDI (KflI).md', { Name: 'SanDI (KflI)', Box: 'B', Position: 7, Status: 'available' }],
+  ['Material/Enzymes/Enzymothèque-Institut/Ciseaux magiques.md', { Name: 'Ciseaux magiques', Box: 'Z' }],
+  // Un tube vide : le dossier le contient toujours, mais on ne l'a plus. Un chemin de
+  // dossier ne sait pas le dire ; une Base, si.
+  ['Material/Enzymes/Enzymothèque-Institut/XhoI.md', { Name: 'XhoI', Box: 'C', Position: 3, Status: 'empty' }],
+  ['Primers.base', {}, `views:
+  - type: table
+    name: "Celles qui servent"
+    filters:
+      and:
+        - file.inFolder("Material/Primers")
+        - Usage
+`],
+  ['Material/Enzymes/Institut.base', {}, `views:
+  - type: table
+    name: "At Institut"
+    filters:
+      and:
+        - file.inFolder("Material/Enzymes/Enzymothèque-Institut")
+        - Status == "available"
+`],
+  // AatII est aussi dans le tiroir du labo : une enzyme peut etre a deux endroits.
+  ['Material/Enzymes/Lab/AatII.md', { Name: 'AatII', Box: 'L3', Position: 12, Status: 'available' }],
+];
+// Les dossiers que le faux coffre contient, et les notes écrites pendant l'essai.
+window.DOSSIERS = ['Material/Primers', 'Material/Primers/Alice_Oligos', 'Antibodies/Content'];
+window.ECRITES = []; window.MODIFIEES = []; window.REGLAGES = []; window.OCTETS = new Map();
+// Un lecteur de frontmatter minimal, pour que metadataCache voie les notes écrites pendant
+// l'essai comme Obsidian les verra : scalaires, booléens, nombres, et listes « - item ».
+window.FRONT = txt => {
+  const m = txt.match(/^---\n([\s\S]*?)\n---/); if (!m) return null;
+  const o = {}; let cle = null;
+  for (const l of m[1].split('\n')) {
+    const li = l.match(/^\s+-\s*(.*)$/);
+    if (li && cle) { (o[cle] = Array.isArray(o[cle]) ? o[cle] : []).push(li[1].trim().replace(/^"|"$/g, '')); continue }
+    const kv = l.match(/^([^:]+):\s*(.*)$/); if (!kv) continue;
+    cle = kv[1]; const v = kv[2].trim();
+    o[cle] = v === '' ? '' : v === 'true' ? true : v === 'false' ? false
+      : v === '[]' ? [] : /^-?\d+$/.test(v) ? +v : v.replace(/^"|"$/g, '');
+  }
+  return o;
+};
+window.FAUSSE_APP = {
+  vault: {
+    // Obsidian ne rend que les .md ici ; les Bases passent par getFiles.
+    getMarkdownFiles: () => window.NOTES.filter(([path]) => /\.md$/.test(path))
+      .map(([path]) => ({ path, extension: 'md', basename: path.split('/').pop().replace(/\.md$/, ''),
+        stat: { mtime: (window.MTIME || {})[path] || 0 } })),
+    getFiles: () => window.NOTES.map(([path]) => ({
+      path, extension: (path.split('.').pop() || ''), name: path.split('/').pop(),
+      basename: path.split('/').pop().replace(/\.[^.]+$/, ''), stat: { mtime: 1 },
+      parent: { path: path.split('/').slice(0, -1).join('/') || '/' },
+    })),
+    // Le coffre d'essai rend l'echantillon, sauf pour les fichiers que la mesure a poses.
+    readBinary: async f => { window.LECTURES_BIN++; return (window.FICHIERS_BIN[f && f.path] || new TextEncoder().encode(window.ECHANTILLON)).buffer },
+    getAbstractFileByPath: c => window.DOSSIERS.includes(c) ? new FAUX_OBSIDIAN.TFolder()
+      : (window.NOTES.some(([p]) => p === c)
+          ? new FAUX_OBSIDIAN.TFile({ path: c, extension: c.split('.').pop(),
+              basename: c.split('/').pop().replace(/\.md$/, ''),
+              // Les cartes du coffre d'essai ont mtime 1 : une note a 0 est donc plus
+              // vieille que son fichier, et le plugin la relit. Une mesure qui veut voir
+              // la relecture sautee pose l'heure elle-meme dans window.MTIME.
+              stat: { mtime: (window.MTIME || {})[c] || 0 } })
+          : null),
+    createFolder: async c => { window.DOSSIERS.push(c) },
+    read: async f => { window.LECTURES_MD = (window.LECTURES_MD || 0) + 1; return (window.NOTES.find(([p]) => p === f.path) || [])[2] || '' },
+    cachedRead: async f => { window.LECTURES_MD = (window.LECTURES_MD || 0) + 1; return (window.NOTES.find(([p]) => p === f.path) || [])[2] || '' },
+    modify: async (f, txt) => {
+      const n = window.NOTES.find(([p]) => p === f.path);
+      if (n) { n[2] = txt; n[1] = window.FRONT(txt) }
+      window.MODIFIEES.push([f.path, txt]);
+    },
+    modifyBinary: async (f, buf) => { window.MODIFIEES.push([f.path, `<${buf.byteLength} octets>`]); window.OCTETS.set(f.path, buf) },
+    createBinary: async (c, buf) => {
+      if (window.NOTES.some(([p]) => p === c)) throw new Error('existe déjà : ' + c);
+      window.ECRITES.push([c, `<${buf.byteLength} octets>`]);
+      window.NOTES.push([c, {}, '']);
+      window.OCTETS.set(c, buf);
+      return { path: c };
+    },
+    create: async (c, txt) => {
+      if (window.NOTES.some(([p]) => p === c)) throw new Error('existe déjà : ' + c);
+      window.ECRITES.push([c, txt]);
+      window.NOTES.push([c, window.FRONT(txt), txt]);
+      return { path: c };
+    },
+  },
+  // Obsidian relit, modifie et reecrit le frontmatter d'une note ; le banc en fait autant,
+  // en gardant le corps intact.
+  fileManager: {
+    async processFrontMatter(f, cb) {
+      const e = window.NOTES.find(([c]) => c === f.path);
+      if (!e) throw new Error('note introuvable : ' + f.path);
+      const txt = e[2] || '';
+      // Certaines notes du banc n'ont que leur frontmatter, sans texte : c'est e[1] qui
+      // le porte. Repartir du texte seul les aurait videes de tout sauf de l'ajout.
+      const fm = (txt && window.FRONT(txt)) || e[1] || {};
+      cb(fm);
+      const corps = txt.replace(/^---\n[\s\S]*?\n---\n?/, '');
+      const dump = v => Array.isArray(v)
+        ? (v.length ? '\n' + v.map(x => `  - "${x}"`).join('\n') : ' []')
+        : ` ${typeof v === 'string' && (v === '' || /[:#]/.test(v)) ? JSON.stringify(v) : v}`;
+      const tete = Object.entries(fm).map(([k, v]) => `${k}:${dump(v)}`).join('\n');
+      e[2] = `---\n${tete}\n---\n${corps}`;
+      e[1] = window.FRONT(e[2]);
+    },
+  },
+
+  metadataCache: {
+    getFileCache: f => { const n = window.NOTES.find(([p]) => p === f.path); return n ? { frontmatter: n[1] } : null },
+    getCache: c => { const n = window.NOTES.find(([p]) => p === c); return n ? { frontmatter: n[1] } : null },
+    // Obsidian resout un lien par chemin complet, puis par nom de fichier.
+    getFirstLinkpathDest: nom => {
+      const f = window.FAUSSE_APP.vault.getFiles();
+      return f.find(x => x.path === nom) || f.find(x => x.name === nom)
+          || f.find(x => x.basename === nom) || null;
+    },
+  },
+  workspace: {
+    openLinkText: (p) => window.OUVERTS.push(p),
+    // Obsidian previent les plugins quand la disposition change ; le banc garde les
+    // ecouteurs pour pouvoir les declencher a la main.
+    on: (ev, fn) => { ((window.ECOUTE_ESPACE ||= {})[ev] ||= []).push(fn); return { ev, fn } },
+    offref: () => {},
+    trigger: (ev, ...a) => { for (const f of (window.ECOUTE_ESPACE || {})[ev] || []) f(...a) },
+    // Obsidian rend les feuilles du type demande ; le banc n'en pose que du type
+    // « plasmidian », donc un autre type ne doit rien rendre.
+    getLeavesOfType: t => t === 'plasmidian' ? (window.FEUILLES || []) : (window.FEUILLES_RECHERCHE || []),
+    revealLeaf: () => {},
+  },
+  setting: {
+    open: () => window.REGLAGES.push('open'),
+    openTabById: id => window.REGLAGES.push(id),
+    close: () => window.REGLAGES.push('close'),
+  },
+};
+// Une session précédente dans localStorage : si le plugin ne coupe pas la restauration,
+// cette vue rouvrira « FANTOME » par-dessus son propre fichier.
+try { localStorage.setItem('atelier-plasmide.session', JSON.stringify({
+  v: 1, t: Date.now(), active: 0, tab: 'map',
+  docs: [{ name: 'FANTOME', seq: 'ATGCGTACGT'.repeat(12), circular: true, features: [], primers: [], marks: [] }] })) } catch (e) { }
+// Le plugin demarre en anglais quand personne n'a choisi ; le banc mesure les deux, et
+// la grande majorite de ses phrases en francais. Il choisit donc, comme un utilisateur.
+try { localStorage.setItem('atelier-plasmide.reglages', JSON.stringify({ lang: 'fr' })) } catch (e) { }
+const module = { exports: null };
+const require = n => { if (n === 'obsidian') return FAUX_OBSIDIAN; throw new Error('require inattendu : ' + n) };
+</script>
+<script src="../dist/main.js"></script>
+<script>
+// Un plasmide minuscule mais vrai : GenBank circulaire, un site EcoRI, un CDS.
+window.ECHANTILLON = `LOCUS       pBANC                     60 bp    DNA     circular SYN 08-DEC-2026
+FEATURES             Location/Qualifiers
+     CDS             1..30
+                     /label="orfBanc"
+ORIGIN
+        1 atggaattcg cgtaagctta cgatcgatcg atcgtacgta gctagctagc tagctagcta
+//
+`;
+const Plugin = module.exports;
+const res = [];
+const dit = (nom, ok, detail) => { window.DERNIERE = nom; res.push((ok ? 'OK   ' : 'ÉCHEC') + '  ' + nom + (detail ? '  — ' + detail : '')); };
+
+(async () => { try {
+  const feuille = document.querySelector('.view-content');
+  // le plugin : on n'a besoin que de la classe de vue, qu'on récupère via registerView
+  let VueAtelier = null;
+  const p = new Plugin(window.FAUSSE_APP);
+  // Obsidian passe le manifeste au constructeur ; le faux Plugin ne prend que l'app.
+  p.manifest = { id: 'plasmidian', version: '0' };
+  // Le plugin enregistre deux vues : celle du plasmide et le panneau de recherche.
+  let VueRecherche = null;
+  p.registerView = (t, f) => { if (t === 'plasmidian') VueAtelier = f; else VueRecherche = f };
+  await p.onload();
+  dit('la classe de vue est enregistrée', !!VueAtelier);
+
+  const vue = VueAtelier(feuille);
+  const avant = { d: POSES.document.length, f: POSES.fenetre.length, r: POSES.racine.length };
+  let boum = null;
+  try { await vue.onOpen() } catch (e) { boum = e }
+  dit('onOpen() ne lève pas', !boum, boum ? boum.message : '');
+  if (boum) { rendre(); return }
+
+  const hote = feuille.querySelector('.plasmidian-hote');
+  const racine = hote.shadowRoot;
+  // Obsidian rend les vues ouvertes par workspace.getLeavesOfType : les reglages du plugin
+  // s'en servent pour agir sur la vue sans la rouvrir.
+  window.FEUILLES = [{ view: vue }];
+  // De quoi sonder la vue depuis le dehors : la mesure de langue ouvre chaque panneau.
+  window.SONDE = { p, vue, racine };
+  dit('shadow root ouvert', !!racine);
+  dit('la coque est injectée', !!racine.querySelector('.app'), racine.querySelectorAll('*').length + ' éléments');
+  const vu = el => el && getComputedStyle(el).display !== 'none';
+  dit('pas de restauration de session dans la vue',
+      !!racine.querySelector('#empty') && !racine.querySelector('#empty').hidden,
+      racine.querySelectorAll('#doctabs .dtab').length + ' onglet(s) de document au démarrage');
+  dit('la barre d’outils est construite (JS parti)', racine.querySelectorAll('#quicktools *').length > 0,
+      racine.querySelectorAll('#quicktools *').length + ' boutons');
+
+  // --- point 2 : où sont partis les écouteurs ?
+  const pose = { document: POSES.document.slice(avant.d), fenetre: POSES.fenetre.slice(avant.f), racine: POSES.racine.slice(avant.r) };
+  window.POSE_ATELIER = pose;
+  dit('écouteurs sur la racine du shadow', pose.racine.length > 20, pose.racine.length + ' : ' + [...new Set(pose.racine)].join(' '));
+  dit('écouteurs restés globaux', true, (pose.document.length + pose.fenetre.length) + ' : ' + [...new Set([...pose.document, ...pose.fenetre])].join(' '));
+  dit('aucun écouteur de délégation sur document', !pose.document.some(t => ['click','input','change','submit','contextmenu','dblclick','mouseover','focusin','focusout','toggle','scroll'].includes(t)),
+      pose.document.filter(t => ['click','input','change'].includes(t)).join(' ') || 'aucun');
+  dit('pointermove / pointerup restés globaux', pose.document.includes('pointermove') && pose.document.includes('pointerup'));
+  dit('keydown global mais conditionné', pose.document.includes('keydown'));
+
+  // --- point 3 : le thème traverse-t-il la frontière ?
+  const mesure = () => {
+    const c = getComputedStyle(racine.querySelector('.app'));
+    return { panel: c.getPropertyValue('--panel').trim(), fg: c.getPropertyValue('--fg').trim(),
+             accent: c.getPropertyValue('--accent').trim(), theme: hote.getAttribute('data-theme'),
+             fond: getComputedStyle(racine.querySelector('.stage')).backgroundColor };
+  };
+  const clair = mesure();
+  dit('clair : --panel vient d’Obsidian', clair.panel === 'var(--background-primary)' || /#fff|rgb\(255/.test(clair.fond),
+      JSON.stringify(clair));
+  document.body.className = 'theme-dark';
+  await new Promise(r => setTimeout(r, 60));
+  const sombre = mesure();
+  dit('sombre : data-theme suit Obsidian', sombre.theme === 'dark', sombre.theme);
+  dit('sombre : la couleur réelle a changé', sombre.fond !== clair.fond, clair.fond + ' -> ' + sombre.fond);
+  document.body.className = 'theme-light';
+  await new Promise(r => setTimeout(r, 60));
+  dit('retour en clair', hote.getAttribute('data-theme') === 'light');
+
+  // --- un fichier du coffre s'ouvre-t-il ?
+  vue.file = { name: 'pBANC.gb', path: 'pBANC.gb', basename: 'pBANC', extension: 'gb' };
+  let boum2 = null;
+  try { await vue.onLoadFile(vue.file) } catch (e) { boum2 = e }
+  dit('onLoadFile() ne lève pas', !boum2, boum2 ? boum2.message : '');
+  await new Promise(r => setTimeout(r, 250));
+  const onglets = [...racine.querySelectorAll('#doctabs .dtab:not(.work)')];
+  dit('le document est ouvert', onglets.length === 1, onglets.map(t => t.textContent.trim()).join(','));
+  dit('ses onglets de document sont masqués', onglets.every(t => !vu(t)) && !vu(racine.querySelector('.dnew')),
+      onglets.map(t => getComputedStyle(t).display).join(',') + ' | + : ' + getComputedStyle(racine.querySelector('.dnew')).display);
+  const svg = racine.querySelector('#map');
+  dit('la carte est dessinée', svg && svg.querySelectorAll('*').length > 10, svg ? svg.querySelectorAll('*').length + ' noeuds SVG' : 'pas de #map');
+
+  // --- un onglet de vue change-t-il ? (délégation sur click)
+  const bSeq = [...racine.querySelectorAll('.views button, #viewtabs button')].find(b => /quence/i.test(b.textContent));
+  if (bSeq) {
+    bSeq.click();
+    await new Promise(r => setTimeout(r, 120));
+    dit('un onglet de vue change', bSeq.getAttribute('aria-selected') === 'true' || !racine.querySelector('#v-seq')?.hidden,
+        'aria-selected=' + bSeq.getAttribute('aria-selected'));
+  } else dit('un onglet de vue change', false, 'bouton Séquence introuvable');
+
+  // --- un outil s'ouvre-t-il ? Le gel : il se rend dans #v-tool ou dans le tiroir #tool.
+  const bOutil = racine.querySelector('#toolbar [data-tool="gel"]');
+  if (bOutil) {
+    bOutil.click();
+    await new Promise(r => setTimeout(r, 250));
+    const tiroir = racine.querySelector('#tool'), panneau = racine.querySelector('#v-tool');
+    const n = (tiroir && !tiroir.hidden ? tiroir.querySelectorAll('*').length : 0) + (panneau ? panneau.querySelectorAll('*').length : 0);
+    dit('un outil s\u2019ouvre (le gel)', n > 10 && bOutil.getAttribute('aria-pressed') === 'true',
+        n + ' elements, aria-pressed=' + bOutil.getAttribute('aria-pressed'));
+    const travail = [...racine.querySelectorAll('#doctabs .dtab.work')];
+    dit('l’onglet de travail du gel reste visible', travail.length === 1 && vu(travail[0]),
+        travail.length + ' onglet(s) de travail');
+    dit('le gel a dessine des bandes', racine.querySelectorAll('#v-tool svg *, #tool svg *').length > 5,
+        racine.querySelectorAll('#v-tool svg *, #tool svg *').length + ' noeuds SVG');
+  } else dit('un outil s\u2019ouvre (le gel)', false, 'bouton [data-tool=gel] introuvable');
+
+  // --- plusieurs documents dans une vue : le menu de l'en-tete les retrouve
+  const bouton = window.ACTIONS.find(b => b.dataset.icon === 'layers');
+  dit('bouton Documents pose dans l\u2019en-tete', !!bouton, window.ACTIONS.length + ' action(s)');
+  dit('cache tant qu\u2019il n\u2019y a qu\u2019un document', bouton && bouton.style.display === 'none',
+      bouton ? 'display=' + (bouton.style.display || 'visible') : '');
+
+  const avantN = window.NOTICES.length;
+  window.ECHANTILLON2 = window.ECHANTILLON.replace('pBANC', 'pPRODUIT');
+  vue.api.ouvrirOctets(new TextEncoder().encode(window.ECHANTILLON2), 'pPRODUIT.gb');
+  await new Promise(r => setTimeout(r, 200));
+  const docs = vue.api.documents();
+  dit('le second document reste dans la vue', docs.length === 2, docs.map(d => d.nom).join(', '));
+  dit('la vue a bascule dessus', docs[1] && docs[1].actif, docs.find(d => d.actif)?.nom);
+  dit('le bouton Documents apparait', bouton && bouton.style.display === '',
+      bouton ? 'display=' + (bouton.style.display || 'visible') : '');
+  dit('la vue le signale', window.NOTICES.length > avantN, window.NOTICES.slice(avantN).join(' | '));
+
+  bouton.onclick({});
+  const entrees = window.DERNIER_MENU ? window.DERNIER_MENU.items : [];
+  dit('le menu liste les deux documents', entrees.length === 2, entrees.map(i => i.t).join(' / '));
+  entrees[0].f();
+  await new Promise(r => setTimeout(r, 150));
+  dit('le menu ramene au premier document', vue.api.documents()[0].actif,
+      vue.api.documents().find(d => d.actif)?.nom);
+
+  // --- les amorces du coffre
+  const amo = vue.api.amorces();
+  dit('les amorces du coffre arrivent dans la bibliotheque', amo.length === 3,
+      amo.map(x => x.name).join(', '));
+  const parNom = Object.fromEntries(amo.map(x => [x.name, x]));
+  dit('la note hors des dossiers reglés est ignoree', !parNom['ARH3'], Object.keys(parNom).join(', '));
+  dit('les espaces de groupement sont nettoyes',
+      parNom['Forward pUC19_RHA'] && parNom['Forward pUC19_RHA'].seq === 'TCGAGTACGCCAAGAGCGGACGCGCCTCTTGCA',
+      parNom['Forward pUC19_RHA'] ? parNom['Forward pUC19_RHA'].seq : 'absente');
+  dit('les minuscules passent en majuscules',
+      parNom['M13F'] && parNom['M13F'].seq === 'GTAAAACGACGGCCAGT', parNom['M13F']?.seq);
+  dit('le sens vient du champ rempli',
+      /sens \u002b/.test(parNom['M13F']?.desc || '') && /sens \u2212/.test(parNom['Vector_opening_GST.R']?.desc || ''),
+      (parNom['M13F']?.desc || '') + ' | ' + (parNom['Vector_opening_GST.R']?.desc || ''));
+  dit('la boite et le numero suivent', /191/.test(parNom['Vector_opening_GST.R']?.desc || '') && /Oligo_box_3/.test(parNom['Vector_opening_GST.R']?.desc || ''),
+      parNom['Vector_opening_GST.R']?.desc);
+  dit('la sequence tronquee est refusee et nommee',
+      (p.ecartees || []).some(x => /F-HA-HOM1/.test(x) && /tronqu/.test(x)), (p.ecartees || []).join(' ; ') || 'aucune');
+
+  // --- les amorces du coffre confrontees au plasmide qu'on ouvre
+  // M13F est dans le coffre ; on fabrique un plasmide qui la porte, et on l'ouvre comme
+  // Obsidian le fait — par onLoadFile, pas par ouvirOctets, puisque c'est la que la
+  // proposition se decide.
+  {
+    const m13 = 'GTAAAACGACGGCCAGT';
+    const fond = Array.from({ length: 600 }, (_, i) => 'ACGT'[(i * 5 + (i >> 2)) % 4]).join('');
+    const sq = fond.slice(0, 120) + m13 + fond.slice(120);
+    const gb = ['LOCUS       pAMORCE   ' + sq.length + ' bp ds-DNA circular   09-DEC-2026', 'ORIGIN',
+      ...sq.match(/.{1,60}/g).map((l, i) => String(i * 60 + 1).padStart(9) + ' ' + l.match(/.{1,10}/g).join(' ')),
+      '//'].join('\n');
+    const avantM = window.MODALS.length;
+    window.FICHIERS_BIN['Plasmidian/pAMORCE.gb'] = new TextEncoder().encode(gb);
+    await vue.onLoadFile({ name: 'pAMORCE.gb', path: 'Plasmidian/pAMORCE.gb', basename: 'pAMORCE' });
+    await new Promise(r => setTimeout(r, 250));
+    const colles = vue.api.amorcesQuiCollent();
+    dit('une amorce du coffre est retrouvee sur le plasmide ouvert',
+        colles.some(a => a.name === 'M13F' || a.nom === 'M13F'),
+        colles.map(a => a.nom + ' ' + a.ou).join(', ') || 'aucune');
+    const fen = window.MODALS.slice(avantM).filter(m => m.constructor.name === 'AmorcesReconnues');
+    dit('la vue la propose d\u2019elle-meme a l\u2019ouverture', fen.length === 1, fen.length + ' fenetre(s)');
+    if (fen.length) {
+      const txt = fen[0].contentEl.textContent;
+      dit('la fenetre nomme l\u2019amorce et sa position', /M13F/.test(txt) && /121/.test(txt), txt.slice(0, 120));
+      const avantP = vue.api.plasmide().amorces;
+      fen[0].contentEl.querySelector('button').onclick();
+      await new Promise(r => setTimeout(r, 150));
+      const apres = vue.api.plasmide();
+      dit('la posee entre dans le document', apres.amorces === avantP + 1, avantP + ' -> ' + apres.amorces);
+      dit('avec sa sequence et sa position', (apres.amorcesListe || []).some(a => a.seq === m13),
+          (apres.amorcesListe || []).map(a => a.nom).join(', '));
+      // Elle colle toujours, mais elle est posee : c'est « deja » qui le dit, et c'est lui
+      // qui empeche la fenetre de la reproposer.
+      const encore = vue.api.amorcesQuiCollent().find(a => a.nom === 'M13F');
+      dit('et elle n\u2019est plus proposee une seconde fois',
+          !!encore && encore.deja === true,
+          encore ? 'deja = ' + encore.deja : 'plus retrouvee du tout');
+    } else {
+      for (const m of ['la fenetre nomme l\u2019amorce et sa position', 'la posee entre dans le document',
+                       'avec sa sequence et sa position', 'et elle n\u2019est plus proposee une seconde fois'])
+        dit(m, false, 'pas de fenetre');
+    }
+    // Le reglage commande les deux propositions, celle des elements comme celle-ci.
+    p.reglePref('autodetect', false);
+    const avantM2 = window.MODALS.length;
+    vue.proposeAmorces();
+    dit('le reglage coupe la proposition',
+        window.MODALS.slice(avantM2).every(m => m.constructor.name !== 'AmorcesReconnues'),
+        (window.MODALS.length - avantM2) + ' fenetre(s)');
+    p.reglePref('autodetect', true);
+  }
+
+  // --- le panneau de droite : chercher une sequence dans les plasmides du coffre
+  // La sequence est dans les fichiers, pas dans les notes : c'est pour ca que la recherche
+  // d'Obsidian ne la trouve pas, et c'est tout l'interet de ce panneau.
+  {
+    const motif = 'GGATCCTTAATTAAGCGC';
+    const fait = (nom, avec) => {
+      const fond = Array.from({ length: 400 }, (_, i) => 'ACGT'[(i * 3 + (i >> 2)) % 4]).join('');
+      const sq = avec ? fond.slice(0, 80) + motif + fond.slice(80) : fond;
+      const gb = ['LOCUS       ' + nom + '   ' + sq.length + ' bp ds-DNA circular   09-DEC-2026', 'ORIGIN',
+        ...sq.match(/.{1,60}/g).map((l, i) => String(i * 60 + 1).padStart(9) + ' ' + l.match(/.{1,10}/g).join(' ')),
+        '//'].join('\n');
+      const chemin = 'Plasmidian/' + nom + '/' + nom + '.gb';
+      window.NOTES.push([chemin, {}, '']);
+      window.FICHIERS_BIN[chemin] = new TextEncoder().encode(gb);
+    };
+    fait('pTROUVE', true);
+    fait('pRIEN', false);
+    const bac = document.createElement('div');
+    document.body.appendChild(bac);
+    const panneau = VueRecherche(bac);
+    await panneau.onOpen();
+    const champ = bac.querySelector('textarea');
+    const bouton = [...bac.querySelectorAll('button')][0];
+    dit('le panneau de recherche s\u2019ouvre avec son champ', !!champ && !!bouton,
+        champ ? 'champ + ' + (bouton ? bouton.textContent : 'pas de bouton') : 'pas de champ');
+    const effacer = [...bac.querySelectorAll('button')].find(b => /Effacer|Clear/.test(b.textContent));
+    dit('le bouton d\u2019effacement est la mais eteint avant toute recherche',
+        !!effacer && effacer.disabled, effacer ? (effacer.disabled ? 'eteint' : 'cliquable') : 'absent');
+    // Trop court : la recherche refuse plutot que de rendre tout le coffre.
+    champ.value = 'ACG';
+    await bouton.onclick();
+    dit('une sequence trop courte est refusee', /Cinq bases|Five bases/.test(bac.textContent),
+        (bac.querySelectorAll('p')[2] || {}).textContent || '');
+    // Le brin + : la sequence telle qu'elle est ecrite.
+    champ.value = motif;
+    await bouton.onclick();
+    dit('le plasmide qui porte la sequence est trouve',
+        /pTROUVE/.test(bac.textContent) && !/pRIEN/.test(bac.textContent),
+        (bac.textContent.match(/p[A-Z]+/g) || []).join(', ') || 'aucun');
+    dit('avec la position du site, comptee a partir de 1',
+        (bac.textContent.match(/\d+ \([+−]\)/g) || []).includes('81 (+)'),
+        (bac.textContent.match(/\d+ \([+−]\)/g) || []).join(', ') || 'aucune position');
+    // Le brin − : la meme sequence lue a l'envers doit tomber sur le meme site.
+    const rc = [...motif].reverse().map(c => ({ A: 'T', T: 'A', G: 'C', C: 'G' }[c])).join('');
+    champ.value = rc;
+    await bouton.onclick();
+    dit('le brin − est cherche aussi', /pTROUVE/.test(bac.textContent) && /\(−\)/.test(bac.textContent),
+        (bac.textContent.match(/\d+ \([+−]\)/g) || []).join(', ') || 'aucune position');
+    // Une sequence absente : le panneau le dit, il ne reste pas muet.
+    champ.value = 'TTTTTTTTTTTTTTTTTTTT';
+    await bouton.onclick();
+    dit('une sequence absente est dite absente',
+        /Aucun plasmide|No plasmid/.test(bac.textContent) && !/pTROUVE/.test(bac.textContent),
+        bac.textContent.slice(-80));
+    // Et la lecture ne se refait pas : les sequences deja lues sont gardees.
+    const avantLectures = window.LECTURES_BIN;
+    champ.value = motif;
+    await bouton.onclick();
+    dit('une seconde recherche ne relit aucun fichier',
+        window.LECTURES_BIN === avantLectures, (window.LECTURES_BIN - avantLectures) + ' lecture(s)');
+    // Le bouton d'effacement : il s'allume une fois la recherche faite, et il remet le
+    // panneau comme on l'a trouve.
+    dit('le bouton d\u2019effacement s\u2019allume apres la recherche',
+        !!effacer && !effacer.disabled, effacer ? (effacer.disabled ? 'eteint' : 'cliquable') : 'absent');
+    if (effacer) effacer.onclick();
+    dit('il vide le champ et les resultats',
+        !!effacer && !champ.value && !/pTROUVE/.test(bac.textContent) && effacer.disabled,
+        (champ.value || 'champ vide') + ' \u00b7 '
+        + (bac.textContent.match(/p[A-Z]+/g) || ['aucun resultat']).join(', '));
+    bac.remove();
+  }
+
+  // --- le contenu des infobulles, fabrique au survol
+  // Les fiches d'enzyme, d'amorce et de structure n'existent nulle part avant le survol :
+  // ni le dictionnaire de l'Atelier ni son traducteur de DOM ne les voit passer, et le
+  // balayage de la vue non plus. On les ouvre une a une et on lit ce qu'elles disent.
+  {
+    const bulle = racine.querySelector('#tip'), reste = [];
+    const motsFR = /[éèêàçùûôîï]|«|»|\b(coupure|coupe|amorce|hasard|dimère|épingle|pince|masse|appariement|appariée|franches|sortantes|importée|différente|reconnaissance)\b/i;
+    const ouvre = async el => {
+      el.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, composed: true }));
+      el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, composed: true, clientX: 500, clientY: 400 }));
+      await new Promise(r => setTimeout(r, 420));
+      if (bulle.hidden) return false;
+      const w = document.createTreeWalker(bulle, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        const x = (n.nodeValue || '').trim();
+        if (x.length > 2 && motsFR.test(x)) reste.push(x.slice(0, 90));
+      }
+      return true;
+    };
+    p.reglePref('lang', 'en');
+    await new Promise(r => setTimeout(r, 200));
+    let fiches = 0;
+    for (const v of ['enz', 'primers']) {
+      const b = racine.querySelector(`[data-view="${v}"]`);
+      if (b) { b.click(); await new Promise(r => setTimeout(r, 200)) }
+      for (const el of [...racine.querySelectorAll('[data-e],[data-p],[data-ps]')].slice(0, 6))
+        if (await ouvre(el)) fiches++;
+    }
+    dit('les fiches de survol s\u2019ouvrent bien', fiches >= 3, fiches + ' fiche(s) ouverte(s)');
+    dit('et elles parlent anglais, elles aussi', !reste.length, reste.slice(0, 3).join(' | ') || 'aucun reste');
+    p.reglePref('lang', 'fr');
+    await new Promise(r => setTimeout(r, 200));
+  }
+
+  // --- l'infobulle suit le curseur, pas la boite de l'element
+  // Sur la carte, un element qui court sur un quart du plasmide a une boite enorme, et la
+  // bulle partait se coller a son coin, loin de ce qu'on regarde.
+  {
+    const corps = racine.querySelector('.corps'), bulle = racine.querySelector('#tip');
+    const faux = document.createElement('div');
+    faux.dataset.tip = 'bulle de mesure';
+    corps.appendChild(faux);
+    corps.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, composed: true, clientX: 700, clientY: 500 }));
+    faux.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, composed: true, clientX: 700, clientY: 500 }));
+    await new Promise(r => setTimeout(r, 400));
+    const x = parseFloat(bulle.style.left), y = parseFloat(bulle.style.top);
+    dit('la bulle est posee au curseur, pas au coin de l\u2019element',
+        !bulle.hidden && Math.abs(x - 714) < 2 && Math.abs(y - 518) < 2,
+        bulle.hidden ? 'bulle cachee' : x + ' / ' + y + ' pour un curseur a 700 / 500');
+    // Au clavier il n'y a pas de curseur : la boite de l'element reste le bon repere.
+    faux.tabIndex = 0;
+    faux.dispatchEvent(new FocusEvent('focusin', { bubbles: true, composed: true }));
+    await new Promise(r => setTimeout(r, 100));
+    faux.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, composed: true }));
+    faux.dispatchEvent(new FocusEvent('focusin', { bubbles: true, composed: true }));
+    await new Promise(r => setTimeout(r, 150));
+    dit('au clavier elle revient sur l\u2019element', parseFloat(bulle.style.left) !== 714,
+        bulle.style.left + ' / ' + bulle.style.top);
+    faux.remove();
+  }
+
+  // le tableau de la bibliotheque, et le lien retour
+  racine.querySelector('#toolbar [data-tool="bank"]').click();
+  await new Promise(r => setTimeout(r, 200));
+  racine.querySelector('[data-act="imptab"][data-imptab="pr"]').click();
+  await new Promise(r => setTimeout(r, 250));
+  const lignes = racine.querySelectorAll('[data-act="pr-place"]');
+  dit('la bibliotheque affiche les trois amorces', lignes.length === 3, lignes.length + ' ligne(s)');
+  const liens = racine.querySelectorAll('.lien-note');
+  dit('chaque ligne porte un lien vers sa note', liens.length === 3, liens.length + ' lien(s)');
+  if (liens.length) {
+    liens[0].onclick({ preventDefault() {} });
+    dit('le lien ouvre la bonne note', /Material\/Primers\//.test(window.OUVERTS[0] || ''), window.OUVERTS[0] || 'rien');
+  } else dit('le lien ouvre la bonne note', false, 'pas de lien');
+
+  dit('rien n\u2019est recopie dans le navigateur',
+      localStorage.getItem('atelier-plasmide.amorces') === null,
+      String(localStorage.getItem('atelier-plasmide.amorces')).slice(0, 40));
+
+  // --- les couleurs de données : le :root de l'Atelier devient :host à la construction
+  // Sans cette réécriture, --sel et --enz n'existent pas dans le shadow root, et un
+  // attribut SVG fill:var(--enz) sans valeur retombe sur son initiale : le noir.
+  {
+    const c = getComputedStyle(hote);
+    const sel = c.getPropertyValue('--sel').trim(), enz = c.getPropertyValue('--enz').trim();
+    dit('la couleur de selection existe dans le shadow', /rgba?\(/.test(sel), sel || 'vide');
+    dit('elle est transparente, pas opaque', /rgba\([^)]*,\s*0?\.\d+\s*\)/.test(sel), sel || 'vide');
+    dit('les couleurs d\u2019enzymes existent aussi', /^#|^rgb/.test(enz), enz || 'vide');
+    const noirs = [...racine.querySelectorAll('.stage svg [fill]')]
+      .filter(e => /^rgb\(0, 0, 0\)$/.test(getComputedStyle(e).fill));
+    dit('aucun element de la carte ne retombe sur le noir', noirs.length === 0,
+        noirs.length + ' sur ' + racine.querySelectorAll('.stage svg [fill]').length);
+    const obs = k => getComputedStyle(document.body).getPropertyValue(k).trim();
+    dit('le pont de theme gagne malgre tout en clair',
+        c.getPropertyValue('--panel').trim() === obs('--background-primary'),
+        hote.getAttribute('data-theme') + ' : ' + c.getPropertyValue('--panel').trim());
+    // et il gagne encore en sombre, ou l'Atelier a un bloc qui pese plus qu'un :host nu.
+    document.body.className = 'theme-dark';
+    await new Promise(r => setTimeout(r, 0));
+    const cs = getComputedStyle(hote);
+    dit('et en sombre aussi', cs.getPropertyValue('--panel').trim() === obs('--background-primary'),
+        hote.getAttribute('data-theme') + ' : ' + cs.getPropertyValue('--panel').trim());
+    dit('mais les couleurs de donnees, elles, suivent l\u2019Atelier sombre',
+        cs.getPropertyValue('--enz').trim() === '#e58db4',
+        hote.getAttribute('data-theme') + ' : ' + cs.getPropertyValue('--enz').trim());
+    document.body.className = 'theme-light';
+    await new Promise(r => setTimeout(r, 0));
+  }
+
+  // Le document d'essai sur lequel les amorces sont concues, garde hors du bloc : l'onglet
+  // Amorces, plus bas, travaille sur le meme plasmide.
+  let dg = null;
+
+  // --- le couple d'amorces ecrit dans le coffre
+  // Le plasmide de 60 pb du banc est trop court pour la conception : on ouvre un second
+  // document, assez long pour que l'atelier PCR trouve des couples.
+  {
+    const long = 'ATGGCAGTACCTGAGCTTAGCGGATCCAAGTTCGACTGCAATGCGTTACCGGATCTAGCTTAAGGCCATGCATGAC'.repeat(16);
+    dg = vue.api.ouvrirOctets(new TextEncoder().encode('>pGRAND\n' + long + '\n'), 'pGRAND.fasta');
+    const bp = racine.querySelector('#toolbar [data-tool="pcr"]');
+    if (!bp) { dit('l\u2019atelier PCR s\u2019ouvre', false, 'bouton [data-tool=pcr] introuvable') }
+    else {
+      bp.click();
+      const rd = racine.querySelector('input[data-k="pc_mode"][value="design"]');
+      dit('l\u2019atelier PCR s\u2019ouvre en mode conception', !!rd);
+      if (rd) { rd.checked = true; rd.dispatchEvent(new Event('change', { bubbles: true, composed: true })) }
+      // l'observateur de mutations pose le bouton dans une microtâche
+      await new Promise(r => setTimeout(r, 0));
+      const b = racine.querySelector('.vers-coffre');
+      dit('le bouton d\u2019ecriture est pose a cote de ceux de l\u2019Atelier', !!b,
+          [...racine.querySelectorAll('.pv .btn')].map(x => x.textContent).join(' | ') || 'aucun bouton');
+      const couple = vue.api.couplePCR?.();
+      dit('un couple est retenu', !!couple, couple ? `${couple.taille} pb, note ${couple.note}, ${couple.debut}\u2013${couple.fin} sur ${long.length} pb` : 'aucun');
+      // Trois elements annotes poses autour du produit, pour que la note ait quelque chose
+      // a nommer : un CDS qui contient tout l'amplicon, un petit element entierement
+      // dedans, et un promoteur a cheval sur le debut de l'amorce sens +.
+      const a0 = couple ? couple.debut - 1 : 0;
+      if (couple) dg.features.push(
+        { name: 'TESTCDS', type: 'CDS', start: a0 - 25, len: couple.taille + 100, dir: 1 },
+        { name: 'TESTPETIT', type: 'misc_feature', start: a0 + 30, len: 30, dir: 1 },
+        { name: 'TESTBORD', type: 'promoter', start: a0 - 4, len: 10, dir: 1 });
+      if (b && couple) {
+        const avantN = window.NOTICES.length;
+        window.MODALS.length = 0;
+        await b.onclick();
+        const ec = window.ECRITES.filter(([c]) => c.startsWith('Material/Primers/'));
+        dit('deux notes sont ecrites', ec.length === 2, ec.map(([c]) => c).join(' + '));
+        dit('elles vont dans le dossier regle', ec.every(([c]) => c.startsWith('Material/Primers/')),
+            ec.map(([c]) => c).join(' + '));
+        const [cF, tF] = ec[0] || ['', ''], [cR, tR] = ec[1] || ['', ''];
+        dit('la sequence sens + va dans Forward sequence',
+            new RegExp('^Forward sequence: ' + couple.f.seq + '$', 'm').test(tF) && /^Reverse sequence: ""$/m.test(tF));
+        dit('la sequence sens \u2212 va dans Reverse sequence',
+            new RegExp('^Reverse sequence: ' + couple.r.seq + '$', 'm').test(tR) && /^Forward sequence: ""$/m.test(tR));
+        dit('les numeros continuent ceux du coffre', /^Number: 192$/m.test(tF) && /^Number: 193$/m.test(tR),
+            (tF.match(/^Number: .*$/m) || []) + ' / ' + (tR.match(/^Number: .*$/m) || []));
+        dit('la note dit d\u2019ou vient l\u2019amorce, dans la langue de l\u2019Atelier',
+            /Con\u00e7ue dans Plasmidian sur/.test(tF)
+            && new RegExp('Produit attendu : ' + couple.taille + ' pb').test(tF));
+        // Une seule langue partout, demandee explicitement : le corps suit l'interface.
+        // Ne restent en anglais que les NOMS de proprietes et les titres de sections, qui
+        // viennent du modele du coffre et que les 209 notes deja ecrites partagent : les
+        // traduire, ce n'est pas traduire la base, c'est la casser.
+        dit('rien d\u2019anglais dans ce que la commande ecrit en francais',
+            !/Designed in|Sits on|Expected product|Pair score|GC content|Hairpin/.test(tF),
+            (tF.match(/Designed in|Sits on|Expected product|Pair score|GC content|Hairpin/g) || []).join(' '));
+        // Ce que l'utilisateur veut lire six mois plus tard : sur quoi l'oligo se pose, et
+        // ce que le couple amplifie. Deux relations differentes au meme element : le CDS
+        // contient l'amorce (« 26 bp in »), et l'amplicon ne contient pas le CDS
+        // (« partial »).
+        const pose = (tF.match(/^\+ Pos\u00e9e sur : (.*)$/m) || [])[1] || '';
+        dit('la note situe l\u2019amorce sur un element du plasmide',
+            pose.includes('TESTCDS (CDS), 26 pb apr\u00e8s son d\u00e9but'), pose);
+        dit('et dit quand elle est a cheval sur son bord',
+            pose.includes('TESTBORD (promoter), \u00e0 cheval sur son bord'), pose);
+        dit('un element qu\u2019elle ne touche pas n\u2019y est pas', !pose.includes('TESTPETIT'), pose);
+        const amp = (tF.match(/^\+ Amplifie : (.*)$/m) || [])[1] || '';
+        dit('et elle dit ce que le couple amplifie',
+            amp.includes('TESTPETIT (misc_feature)') && amp.includes('TESTCDS (CDS, partiel)'), amp);
+        // L'amorce arriere est a l'autre bout du produit : elle ne peut pas etre posee au
+        // meme endroit que l'amorce sens +.
+        const poseR = (tR.match(/^\+ Pos\u00e9e sur : (.*)$/m) || [])[1] || '';
+        dit('l\u2019amorce arriere est situee a sa propre position',
+            /TESTCDS \(CDS\), (\d+) pb/.test(poseR)
+            && +poseR.match(/TESTCDS \(CDS\), (\d+) pb/)[1] > 26, poseR);
+        dit('aucun nom de fichier avec un separateur', !/[\\:*?"<>|]/.test(cF.split('/').pop()), cF);
+        dit('un bilan surgissant s\u2019ouvre', window.MODALS.length === 1,
+            window.MODALS.length + ' fenetre(s)');
+        dit('il nomme les deux notes creees',
+            /pGRAND_F/.test(window.MODALS[0]?.contentEl.textContent || '')
+            && /pGRAND_R/.test(window.MODALS[0]?.contentEl.textContent || ''),
+            (window.MODALS[0]?.contentEl.textContent || '').slice(0, 120));
+        const bib = vue.api.amorces().map(x => x.name);
+        dit('les deux amorces entrent dans la bibliotheque sans rouvrir la vue',
+            bib.length === 5, bib.join(', '));
+
+        // --- la note du plasmide, ecrite avant les amorces pour qu'elles aient quoi lier
+        const pl = window.ECRITES.find(([c]) => c.startsWith('Plasmidian/'));
+        dit('le plasmide devient une note dans le dossier Plasmidian', !!pl,
+            pl ? pl[0] : window.ECRITES.map(([c]) => c).join(' + '));
+        // « Size », le nom que le modele du coffre donne a la longueur.
+        dit('elle porte ce que la carte montre, pas la sequence',
+            !!pl && /^Size: 1216$/m.test(pl[1]) && /\| TESTCDS \| CDS \|/.test(pl[1])
+            && !pl[1].includes(long.slice(0, 60)),
+            pl ? (pl[1].match(/^Size: .*$/m) || [''])[0] : '');
+        dit('et l\u2019amorce pointe vers elle',
+            /^Link: "\[\[Plasmidian\/pGRAND\/pGRAND\]\]"$/m.test(tF), (tF.match(/^Link: .*$/m) || [''])[0]);
+
+        // Deuxieme passage : la sequence est maintenant dans le coffre. Rien n'est reecrit,
+        // et le bilan dit sous quel numero chacune se trouve deja — c'est la forme que
+        // « Primer import warning » a dans le coffre, au moment ou on peut encore eviter
+        // de recommander un oligo qui dort dans un tiroir.
+        const avant2 = window.ECRITES.length;
+        window.MODALS.length = 0;
+        const b2 = racine.querySelector('.vers-coffre') || b;
+        await b2.onclick();
+        const apres2 = window.ECRITES.slice(avant2).filter(([c]) => c.startsWith('Material/Primers/'));
+        dit('un second passage ne cree aucune note', apres2.length === 0,
+            apres2.map(([c]) => c).join(' + ') || 'aucune');
+        const bil2 = window.MODALS[0]?.contentEl.textContent || '';
+        dit('et dit sous quel numero chacune est deja la',
+            /Number 192/.test(bil2) && /Number 193/.test(bil2), bil2.slice(0, 200));
+        dit('la note du plasmide inchangee n\u2019est pas reecrite',
+            !window.MODIFIEES.some(([c]) => c.startsWith('Plasmidian/')),
+            window.MODIFIEES.map(([c]) => c).join(' + ') || 'aucune');
+      }
+    }
+  }
+
+  // --- les amorces cochees sur le plasmide, vers le coffre
+  // Le meme geste que le bouton de l'atelier PCR, depuis l'onglet Amorces : on coche, on
+  // appuie. Les amorces sont posees sur le document par l'Atelier lui-meme (« Ajouter les
+  // deux amorces au document ») pour que ce soient de vrais objets : le premier couple est
+  // celui qu'on vient d'ecrire dans le coffre, le second ne l'est pas. Deux creations,
+  // deux deja la — exactement ce que « Primer import warning » decrit dans le coffre, et
+  // le moment ou on peut encore ne pas recommander un oligo qui dort dans un tiroir.
+  {
+    const ajoute = racine.querySelector('[data-act="pd-add"]');
+    if (!ajoute) { dit('les amorces du couple peuvent etre posees sur le document', false) }
+    else {
+      ajoute.click();
+      await new Promise(r => setTimeout(r, 200));
+      const autre = [...racine.querySelectorAll('[data-act="pd-pick"]')].find(b => b.dataset.pi === '1');
+      dit('un second couple peut etre retenu', !!autre, autre ? 'couple 2' : 'un seul couple');
+      if (autre) {
+        autre.click();
+        await new Promise(r => setTimeout(r, 200));
+        racine.querySelector('[data-act="pd-add"]').click();
+        await new Promise(r => setTimeout(r, 200));
+      }
+      racine.querySelector('#viewtabs [data-view="primers"]').click();
+      await new Promise(r => setTimeout(r, 250));
+      const tout = racine.querySelector('#pchkall');
+      if (tout) { tout.checked = true; tout.dispatchEvent(new Event('change', { bubbles: true, composed: true })) }
+      await new Promise(r => setTimeout(r, 250));
+      const bc = racine.querySelector('.cochees-coffre');
+      dit('un bouton d’ecriture est pose a cote de l’export de l’Atelier', !!bc,
+          [...racine.querySelectorAll('#v-primers .mini')].map(x => x.textContent).join(' | '));
+      if (bc) {
+        dit('son compte suit les cases cochees', /\(4\)/.test(bc.textContent), bc.textContent);
+        dit('et il est en francais quand l’Atelier est en francais',
+            /Ajouter la sélection/.test(bc.textContent), bc.textContent);
+        // Les quatre amorces posees sur ce document ont deja leur sequence dans le coffre :
+        // la sequence d'essai est un motif repete seize fois, donc deux couples differents
+        // tombent sur les memes oligos. C'est le cas qui compte ici : rien n'est reecrit, et
+        // le bilan dit sous quel numero chacune dort deja.
+        const avant = window.ECRITES.length;
+        window.MODALS.length = 0;
+        await bc.onclick();
+        const faites = window.ECRITES.slice(avant).filter(([c]) => c.startsWith('Material/Primers/'));
+        dit('une amorce deja dans le coffre ne donne pas de note', faites.length === 0,
+            faites.map(([c]) => c.split('/').pop()).join(' + ') || 'aucune');
+        const bil = window.MODALS[0]?.contentEl.textContent || '';
+        dit('le bilan surgissant dit sous quel numero elle est deja la',
+            /Number 192/.test(bil) && /Number 193/.test(bil), bil.slice(0, 240));
+        dit('et il nomme la note d’origine, pas seulement le numero',
+            /pGRAND_F/.test(bil), bil.slice(0, 240));
+
+        // Une amorce que le coffre ne connait pas, par le meme chemin que les deux boutons :
+        // la note dit sa position sur le plasmide et d'ou elle vient, sans parler d'amplicon.
+        const bil3 = await p.ecrirePrimers([{
+          nom: 'TESTAMORCE', seq: 'ACGTACGTTGCATGCAAGCT', sens: 'F', doc: 'pGRAND',
+          len: 20, tm: 58.2, gc: .5, pince: 2, epingle: 0, debut: 401, fin: 420,
+          desc: 'posee a la main', sur: [],
+        }], 'Plasmidian/pGRAND.md');
+        const txt = (window.ECRITES.find(([c]) => /TESTAMORCE/.test(c)) || ['', ''])[1];
+        dit('une amorce inconnue du coffre donne une note', bil3.creees.length === 1 && !!txt,
+            bil3.creees.map(x => x.name).join(', ') || 'aucune');
+        dit('elle porte la position de l’amorce sur le plasmide, pas un amplicon',
+            /^\+ Position : 401–420 de « pGRAND »$/m.test(txt) && !/Produit attendu/.test(txt),
+            (txt.match(/^\+ Position.*$/m) || [''])[0]);
+        dit('et dit qu’elle vient du plasmide',
+            /^\+ Prise sur « pGRAND » dans Plasmidian/m.test(txt),
+            (txt.split('\n').find(l => l.startsWith('+ ')) || ''));
+        dit('son numero continue celui du coffre', /^Number: 194$/m.test(txt),
+            (txt.match(/^Number: .*$/m) || [''])[0]);
+
+        // La langue : les textes du plugin suivent le reglage de l'Atelier, relu a chaque
+        // affichage. Un bouton anglais a cote d'un bouton francais, c'est le genre de
+        // detail qui fait douter du reste.
+        const regl = JSON.parse(localStorage.getItem('atelier-plasmide.reglages') || '{}');
+        localStorage.setItem('atelier-plasmide.reglages', JSON.stringify({ ...regl, lang: 'en' }));
+        racine.querySelector('#viewtabs [data-view="feat"]').click();
+        await new Promise(r => setTimeout(r, 150));
+        racine.querySelector('#viewtabs [data-view="primers"]').click();
+        await new Promise(r => setTimeout(r, 250));
+        const bc2 = racine.querySelector('.cochees-coffre');
+        dit('en anglais, le bouton du plugin est en anglais',
+            !!bc2 && /Add the selection to the vault/.test(bc2.textContent),
+            bc2 ? bc2.textContent : 'bouton absent');
+        // Et le corps des notes suit, lui aussi : une seule langue d'un bout a l'autre.
+        const bil4 = await p.ecrirePrimers([{
+          nom: 'TESTANGLAIS', seq: 'ACGTACGTTGCATGCAAGCA', sens: 'F', doc: 'pGRAND',
+          len: 20, tm: 58.2, gc: .5, pince: 2, epingle: 0, debut: 401, fin: 420, desc: '', sur: [],
+        }], 'Plasmidian/pGRAND.md');
+        const txtEn = (window.ECRITES.find(([c]) => /TESTANGLAIS/.test(c)) || ['', ''])[1];
+        dit('en anglais, le corps de la note est en anglais',
+            bil4.creees.length === 1 && /^\+ Taken from "pGRAND" in Plasmidian/m.test(txtEn)
+            && /^\+ Position: 401–420 of "pGRAND"$/m.test(txtEn) && !/Pos\u00e9e sur|Prise sur/.test(txtEn),
+            (txtEn.split('\n').find(l => l.startsWith('+ ')) || 'note absente'));
+        dit('et les noms de proprietes, eux, ne bougent pas',
+            /^Forward sequence: /m.test(txtEn) && /^Number: /m.test(txtEn)
+            && /^# Primer description$/m.test(txtEn),
+            (txtEn.match(/^Forward sequence: .*$/m) || [''])[0]);
+        localStorage.setItem('atelier-plasmide.reglages', JSON.stringify({ ...regl, lang: 'fr' }));
+      }
+    }
+  }
+
+  // --- enregistrer le document dans le coffre
+  // La question que ce bouton tranche : ou sont les modifications a la prochaine ouverture.
+  // Dans le fichier, qui porte sequence, elements et amorces, et dans la note, qui porte ce
+  // qu'Obsidian sait lire et lier. Le fichier ouvert par la vue est reecrit sur place ; un
+  // autre document de l'Atelier part dans le dossier des plasmides, sans rien ecraser.
+  {
+    // Dans Obsidian, « Enregistrer » ecrit dans le coffre sans passer par un menu : le
+    // fichier est deja la. Les formats restent le travail d'« Exporter ».
+    const bEnr = racine.querySelector('#savebtn');
+    dit('le bouton Enregistrer de l\u2019Atelier ecrit dans le coffre',
+        !!bEnr && !bEnr.dataset.act && typeof bEnr.onclick === 'function',
+        bEnr ? `data-act=${bEnr.dataset.act || 'aucun'} · ${bEnr.title.slice(0, 50)}` : 'absent');
+    // Et il n'ouvre plus le menu : c'est « data-act » qui le declenchait.
+    const menu = racine.querySelector('#savemenu');
+    const avantMenu = menu && menu.hidden;
+    if (bEnr) bEnr.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 120));
+    dit('et il n\u2019ouvre plus le menu des formats',
+        !menu || menu.hidden === avantMenu, menu ? 'menu cache : ' + menu.hidden : 'pas de menu');
+
+    const r = await p.enregistrerDocument(vue.api, vue.file);
+    dit('un document qui n\u2019est pas le fichier ouvert part dans le dossier des plasmides',
+        r.fichier === 'Plasmidian/pGRAND/pGRAND.dna', r.fichier);
+    // Le format par defaut est le .dna : c'est le seul qui garde la sequence ENTIERE des
+    // amorces (queue 5\u2032 comprise), leur description et leur Tm.
+    const dna = window.OCTETS.get('Plasmidian/pGRAND/pGRAND.dna');
+    dit('le fichier ecrit est un .dna SnapGene', !!dna
+        && new TextDecoder().decode(new Uint8Array(dna).subarray(5, 13)) === 'SnapGene',
+        dna ? `${Math.round(dna.byteLength / 1024)} ko` : 'absent');
+    const maj = [...window.MODIFIEES].reverse().find(([c]) => c === 'Plasmidian/pGRAND/pGRAND.md');
+    dit('la note du plasmide pointe vers le fichier enregistre',
+        !!maj && /^Link: "\[\[Plasmidian\/pGRAND\/pGRAND\.dna\]\]"$/m.test(maj[1]),
+        maj ? (maj[1].match(/^Link: .*$/m) || [''])[0] : 'note non reecrite');
+    // Ce que le fichier ne sait pas garder : ce qu'on a FAIT au plasmide. L'Atelier l'oublie
+    // a la fermeture de la vue, la note le garde, et une ligne deja ecrite n'est pas doublee.
+    const log = maj ? (maj[1].match(/## Journal de travail\n\n([\s\S]*?)\n\n/) || [])[1] || '' : '';
+    const pas = log.split('\n').filter(l => l.startsWith('+ '));
+    dit('la note porte le journal de ce qui a ete fait au plasmide', pas.length > 0,
+        pas.slice(0, 2).join(' | ') || 'journal vide');
+    dit('chaque ligne est datee a la minute',
+        pas.every(l => /^\+ \d{4}-\d\d-\d\d \d\d:\d\d — \S/.test(l)), pas[0] || 'aucune');
+    dit('et la carte est posee a cote de la note, embarquee dans la note',
+        !!window.ECRITES.find(([c]) => c === 'Plasmidian/pGRAND/pGRAND.svg')
+        && !!maj && maj[1].includes('![[Plasmidian/pGRAND/pGRAND.svg]]'),
+        (window.ECRITES.find(([c]) => /\.svg$/.test(c)) || ['aucune'])[0]);
+    const svg = (window.ECRITES.find(([c]) => c === 'Plasmidian/pGRAND/pGRAND.svg') || ['', ''])[1];
+    dit('le SVG est une vraie carte, pas une coquille',
+        /^<\?xml/.test(svg) && /<svg[^>]*viewBox=/.test(svg) && svg.length > 2000,
+        svg ? `${Math.round(svg.length / 1024)} ko` : 'vide');
+    // Un plasmide, un dossier : la note, le fichier et la carte ensemble.
+    dit('la note, le fichier et la carte sont dans le dossier du plasmide',
+        ['md', 'dna', 'svg'].every(e => window.NOTES.some(([c]) => c === 'Plasmidian/pGRAND/pGRAND.' + e)
+                                     || window.ECRITES.some(([c]) => c === 'Plasmidian/pGRAND/pGRAND.' + e)),
+        window.ECRITES.filter(([c]) => c.startsWith('Plasmidian/')).map(([c]) => c).join(' + '));
+    dit('et le dossier porte le nom du plasmide', window.DOSSIERS.includes('Plasmidian/pGRAND'),
+        window.DOSSIERS.filter(d => d.startsWith('Plasmidian')).join(' + '));
+    // Un plasmide ecrit a plat par une version precedente y reste : le deplacer casserait
+    // les liens que le coffre pointe deja dessus.
+    window.NOTES.push(['Plasmidian/pPLAT.md', {}, '']);
+    dit('un plasmide deja ecrit a plat garde sa place',
+        (await p.lieuPlasmide('pPLAT')) === 'Plasmidian', await p.lieuPlasmide('pPLAT'));
+    dit('un plasmide neuf prend son dossier',
+        (await p.lieuPlasmide('pNEUF')) === 'Plasmidian/pNEUF', await p.lieuPlasmide('pNEUF'));
+
+    // Ce que quelqu'un qui n'a pas l'application doit pouvoir lire : les amorces avec leur
+    // sequence, et les enzymes posees sur la carte avec leurs coupures sur CE plasmide.
+    const tabA = maj ? (maj[1].match(/## Amorces\n\n([\s\S]*?)\n\n/) || [])[1] || '' : '';
+    const lignesA = tabA.split('\n').filter(l => /^\| /.test(l)).slice(2);
+    dit('la note porte les amorces en clair, sequence comprise',
+        lignesA.length === 4 && /`[ACGT]{10,}`/.test(tabA),
+        `${lignesA.length} amorce(s) · ${(lignesA[0] || '').slice(0, 70)}`);
+    dit('avec leur brin, leur position et leur Tm',
+        /\| [+−] \| \d+–\d+ \| \d+ nt \| [\d.]+ °C \|/.test(tabA),
+        (lignesA[0] || 'aucune').slice(0, 90));
+    // Les enzymes posees sur la carte, pareil. Aucune enzyme ne coupe la sequence d'essai
+    // (un motif de 75 nt repete seize fois), donc la section ne peut pas apparaitre dans
+    // cette note : on mesure le gabarit directement, avec une liste connue.
+    const faux = p.notePlasmide({
+      nom: 'pTEST', pb: 100, circulaire: true, elements: [], amorces: 1,
+      amorcesListe: [{ nom: 'A1', seq: 'ACGTACGTACGT', sens: '+', debut: 1, fin: 12, len: 12, tm: 52.3, desc: '' }],
+      jeu: 'Les enzymes du coffre',
+      enzymes: [{ nom: 'EcoRI', site: 'GAATTC', coupures: [12, 80] }],
+    }, '');
+    dit('et les enzymes posees sur la carte, avec leur site et leurs coupures',
+        /\| EcoRI \| GAATTC \| 12, 80 \|/.test(faux) && /Jeu : Les enzymes du coffre/.test(faux),
+        (faux.match(/^\| EcoRI.*$/m) || ['absente'])[0]);
+    dit('et le gabarit des amorces tient la ligne complete',
+        /\| A1 \| `ACGTACGTACGT` \| \+ \| 1–12 \| 12 nt \| 52\.3 °C \| — \|/.test(faux),
+        (faux.match(/^\| A1.*$/m) || ['absente'])[0]);
+
+    // Un second enregistrement ne doit pas doubler les lignes du journal.
+    const n1 = pas.length;
+    await p.enregistrerDocument(vue.api, vue.file);
+    const maj2 = [...window.MODIFIEES].reverse().find(([c]) => c === 'Plasmidian/pGRAND/pGRAND.md');
+    const log2 = maj2 ? (maj2[1].match(/## Journal de travail\n\n([\s\S]*?)\n\n/) || [])[1] || '' : '';
+    dit('un second enregistrement ne double pas les lignes',
+        log2.split('\n').filter(l => l.startsWith('+ ')).length === n1,
+        `${n1} ligne(s) puis ${log2.split('\n').filter(l => l.startsWith('+ ')).length}`);
+    // Ce que l'enregistrement promet vraiment : relu, le fichier rend le plasmide ou on
+    // l'avait laisse, les quatre amorces posees comprises.
+    const relu = dna && vue.api.ouvrirOctets(new Uint8Array(dna), 'pGRAND.dna');
+    dit('relu, il rend les memes amorces, leur sequence et la meme longueur',
+        !!relu && relu.primers.length === 4 && relu.seq.length === 1216
+        && relu.primers.every(x => x.seq && x.name),
+        relu ? `${relu.primers.length} amorces, ${relu.seq.length} pb, ex. ${relu.primers[0]?.name} ${relu.primers[0]?.seq}` : 'illisible');
+
+    const sien = vue.api.documents().find(d => d.nom === 'pBANC');
+    if (sien) {
+      vue.api.activer(sien.id);
+      await new Promise(r => setTimeout(r, 200));
+      const r2 = await p.enregistrerDocument(vue.api, vue.file);
+      dit('le fichier que la vue a ouvert, lui, est reecrit sur place', r2.fichier === 'pBANC.gb', r2.fichier);
+      const ecrit = [...window.MODIFIEES].reverse().find(([c]) => c === 'pBANC.gb');
+      dit('et c\u2019est un GenBank complet', !!ecrit && /^LOCUS/.test(ecrit[1]) && /\/\/\n$/.test(ecrit[1]),
+          ecrit ? (ecrit[1].split('\n')[0] || '').slice(0, 60) : 'absent');
+    }
+  }
+
+  // --- l'engrenage ouvre les reglages du plugin, pas le panneau coulissant
+  {
+    window.REGLAGES.length = 0;
+    const g = racine.querySelector('[data-tool="prefs"]');
+    dit('l\u2019Atelier a bien son bouton Reglages', !!g,
+        [...racine.querySelectorAll('#quicktools .qtb')].map(x => x.textContent.trim()).join(' | '));
+    if (g) {
+      g.click();
+      await new Promise(r => setTimeout(r, 150));
+      dit('il ouvre la fenetre de reglages d\u2019Obsidian, sur l\u2019onglet du plugin',
+          window.REGLAGES.includes('open') && window.REGLAGES.includes('plasmidian'),
+          window.REGLAGES.join(' + ') || 'rien');
+      dit('et le panneau coulissant de l\u2019Atelier ne s\u2019ouvre pas',
+          !racine.querySelector('#tool [data-pref="lang"]'),
+          racine.querySelector('#tool [data-pref]') ? 'panneau ouvert' : 'ferme');
+    }
+  }
+
+  // --- le catalogue d'enzymes
+  {
+    // Les inventaires du faux coffre. Le reglage par defaut est volontairement generique :
+    // les chemins sont ceux d'un laboratoire, pas ceux du plugin.
+    p.reglages.inventaires = ['Material/Enzymes/Enzymoth\u00e8que-Institut > Institut', 'Material/Enzymes/Lab > lab'];
+    window.DOSSIERS.push('Material/Enzymes/Lab');
+    const cat = Plugin.CATALOGUE;
+    dit('le catalogue est embarque', !!cat && cat.enzymes.length > 400,
+        cat ? `${cat.enzymes.length} enzymes, REBASE ${cat.version}` : 'absent');
+    const eco = cat.enzymes.find(e => e.nom === 'EcoRI');
+    dit('EcoRI est bien G^AATTC', eco && eco.site === 'GAATTC' && eco.c === 1 && eco.c2 === 5,
+        eco ? `${eco.site} c=${eco.c} c2=${eco.c2}` : 'absente');
+    const bsa = cat.enzymes.find(e => e.nom === 'BsaI');
+    dit('BsaI coupe hors de son site (1/5)', bsa && bsa.c === 7 && bsa.c2 === 11,
+        bsa ? `c=${bsa.c} c2=${bsa.c2}` : 'absente');
+    dit('les fournisseurs sont nommes', eco && eco.sources.length > 3, (eco.sources || []).slice(0, 3).join(', '));
+
+    const enVente = cat.enzymes.filter(e => e.enVente).length;
+    dit('deux rangs : en vente et en reserve', enVente > 500 && cat.enzymes.length - enVente > 500,
+        `${enVente} en vente, ${cat.enzymes.length - enVente} en reserve`);
+    const san = cat.enzymes.find(e => e.nom === 'SanDI');
+    dit('une enzyme hors commerce garde son site', san && san.c === 2 && !san.enVente,
+        san ? `SanDI ${san.site} c=${san.c} enVente=${!!san.enVente}` : 'absente');
+
+    const b = await p.ecrireCatalogue();
+    dit('les enzymes en vente sont ecrites, plus celles de l\u2019inventaire',
+        b.neuves === enVente + b.horsCommerce.length && b.ratees.length === 0
+        && b.horsCommerce.length === 2 && b.horsCommerce.includes('SanDI'),
+        `${b.neuves} creees pour ${enVente} en vente, rattrapage : ${b.horsCommerce.join(', ') || 'aucun'}`
+        + (b.ratees.length ? ' · ratees : ' + b.ratees.slice(0, 2).join(' ; ') : ''));
+    dit('les fiches de stock sont raccrochees aux noms de REBASE', b.inventaire === 4,
+        b.inventaire + ' reconnues (dont Bme1580I par la parenthese)');
+    dit('une fiche sans nom REBASE est nommee, pas avalee',
+        b.orphelines.length === 1 && /Ciseaux/.test(b.orphelines[0]), b.orphelines.join(', '));
+    dit('la Base est ecrite a cote du dossier', b.base === 'Material/Enzymes/Catalogue.base', b.base || 'aucune');
+    const laBase = window.ECRITES.find(([c]) => c === b.base);
+    dit('elle a une vue par lieu', laBase && /name: "At Institut"/.test(laBase[1]) && /name: "At lab"/.test(laBase[1])
+        && /name: "All enzymes"/.test(laBase[1]));
+    // Un nom de vue porte le lieu, donc un « : » si l'utilisateur en met un. Sans
+    // guillemets, Obsidian refuse la Base entiere : « Nested mappings are not allowed ».
+    const noms = (laBase ? laBase[1].match(/^    name: .*$/mg) : []) || [];
+    dit('les noms de vue sont entre guillemets', noms.length === 3
+        && noms.every(l => /^    name: ".*"$/.test(l)), noms.join(' | ') || 'aucun');
+    const nEco = window.ECRITES.find(([c]) => c === 'Material/Enzymes/Catalogue/EcoRI.md');
+    dit('la note porte le site, la coupe et les bouts', !!nEco
+        && /^Site: G\^AATTC$/m.test(nEco[1]) && /^Cut top: 1$/m.test(nEco[1])
+        && /^Ends: 5\u2032 AATT overhang \(4 nt\)$/m.test(nEco[1]),
+        nEco ? (nEco[1].match(/^Ends: .*$/m) || [])[0] : 'note absente');
+    dit('une enzyme qu\u2019aucun inventaire n\u2019a part sans aucun lieu',
+        !!nEco && /^In_lab: \[\]$/m.test(nEco[1]) && !/Stock/.test(nEco[1]),
+        nEco ? (nEco[1].match(/^In_lab: .*$/m) || [])[0] : 'absente');
+    const nAat = window.ECRITES.find(([c]) => c === 'Material/Enzymes/Catalogue/AatII.md');
+    dit('une enzyme de l\u2019enzymotheque arrive a true, avec le lien vers sa fiche',
+        !!nAat && /^In_lab:\n  - "Institut"$/m.test(nAat[1])
+        && /^\+ Institut: \[\[Material\/Enzymes\/Enzymoth\u00e8que-Institut\/AatII\|AatII\]\] \u2014 /m.test(nAat[1]),
+        nAat ? (nAat[1].match(/^\+ Institut: .*$/m) || [])[0] : 'absente');
+    // Pour une enzyme, le stock est du texte : la fiche se lit dans le corps de la note,
+    // pas dans une propriete de plus. Seul « on l'a, et ou » reste une propriete.
+    dit('la fiche de stock n\u2019est pas devenue une propriete',
+        !!nAat && !/^[A-Za-z_ ]*[Ss]tock[A-Za-z_ ]*:/m.test(nAat[1].split('---')[1] || ''),
+        (nAat && ((nAat[1].split('---')[1] || '').match(/^.*[Ss]tock.*$/m) || [])[0]) || 'aucune');
+    // Le lieu est une valeur, pas un nom de colonne : aucune note ne porte « At <lieu> »,
+    // sinon les notes d'un laboratoire ne se lisent pas dans un autre.
+    dit('aucun lieu n\u2019est devenu un nom de colonne',
+        !!nAat && !/^At /m.test(nAat[1]) && !/ note:/.test(nAat[1]),
+        (nAat && (nAat[1].match(/^At .*$/m) || [])[0]) || 'aucun');
+    // Deux inventaires peuvent posseder la meme enzyme. « In_lab » les porte tous les
+    // deux, et le corps de la note donne une ligne par lieu avec sa propre fiche.
+    dit('une enzyme presente a deux endroits les porte tous les deux',
+        !!nAat && /^In_lab:\n  - "Institut"\n  - "lab"$/m.test(nAat[1])
+        && /^\+ lab: \[\[Material\/Enzymes\/Lab\/AatII\|AatII\]\] \u2014 .*Box L3/m.test(nAat[1]),
+        nAat ? (nAat[1].match(/^\+ (Institut|lab): .*$/mg) || []).length + ' ligne(s) de stock' : 'absente');
+    dit('et la note redit ce que la fiche de stock disait',
+        !!nAat && /\+ Institut: .*Box A.*Position 1.*Fermentas/.test(nAat[1]),
+        nAat ? (nAat[1].match(/^\+ Institut: .*$/m) || [])[0] : 'absente');
+    const nSan = window.ECRITES.find(([c]) => c === 'Material/Enzymes/Catalogue/SanDI.md');
+    dit('celle qui n\u2019est plus en vente le dit et garde son site',
+        !!nSan && /^Sold: false$/m.test(nSan[1]) && /^Site: GG\^GWCCC$/m.test(nSan[1])
+        && /Plus aucun fournisseur dans REBASE/.test(nSan[1]));
+    const nBcg = window.ECRITES.find(([c]) => c === 'Material/Enzymes/Catalogue/BcgI.md');
+    dit('une enzyme qui coupe des deux cotes est dite non cartographiable',
+        !!nBcg && /^Mappable: false$/m.test(nBcg[1]) && /Coupe des deux c\u00f4t\u00e9s de son site/.test(nBcg[1]));
+
+    // un deuxième passage ne change rien
+    const b2 = await p.ecrireCatalogue();
+    dit('un second passage ne touche a rien', b2.neuves === 0 && b2.remises === 0
+        && b2.inchangees === enVente + b2.horsCommerce.length,
+        `${b2.inchangees} inchangees, ${b2.remises} remises, ${b2.ratees.length} ratees`);
+    dit('et ne reecrit pas la Base', b2.base === '', b2.base || 'aucune');
+
+    // --- les champs generes sont proteges, le reste non
+    const nf = window.NOTES.find(([c]) => c === 'Material/Enzymes/Catalogue/EcoRI.md');
+    nf[2] = nf[2]
+      .replace(/^Site: .*$/m, 'Site: GAA^TTC')              // faux, a la main
+      .replace(/^In_lab: \[\]$/m, 'In_lab:\n  - "lab"')       // a lui : aucune fiche ne le dit
+      + '\n+ Boite 4, tiroir du bas, recu en mars.\n';      // sous le trait, a lui
+    nf[1] = window.FRONT(nf[2]);
+    // et sur une enzyme dont une fiche de stock parle, on decoche a la main : la fiche gagne
+    const nfa = window.NOTES.find(([c]) => c === 'Material/Enzymes/Catalogue/AatII.md');
+    nfa[2] = nfa[2].replace(/^In_lab:\n  - "Institut"$/m, 'In_lab: []');
+    nfa[1] = window.FRONT(nfa[2]);
+    const b3 = await p.ecrireCatalogue();
+    const apres = window.NOTES.find(([c]) => c === 'Material/Enzymes/Catalogue/EcoRI.md')[2];
+    dit('une coupe corrigee a la main est remise d\u2019aplomb', b3.remises === 2 && /^Site: G\^AATTC$/m.test(apres),
+        (apres.match(/^Site: .*$/m) || [])[0] + ' · ' + b3.remises + ' remise(s)');
+    dit('mais « on l\u2019a » survit quand aucune fiche ne le dit', /^  - "lab"$/m.test(apres),
+        (apres.match(/^In_lab:\n(?:  - .*\n)*/m) || [])[0]);
+    dit('et ce qui est sous le trait survit', /Boite 4, tiroir du bas/.test(apres));
+    // « Location » est a l'utilisateur : la commande l'ecrit vide une fois et n'y touche
+    // plus. Sans ca, chacun reecrirait a chaque passage ou se trouve vraiment son tube.
+    const nOu = window.NOTES.find(([c]) => c === 'Material/Enzymes/Catalogue/HindIII.md');
+    dit('la commande ecrit « Location » vide', /^Location:$/m.test(nOu[2]),
+        (nOu[2].match(/^Location:.*$/m) || [])[0] || 'absente');
+    nOu[2] = nOu[2].replace(/^Location:$/m, 'Location: cong\u00e9lateur 2, tiroir du haut');
+    nOu[1] = window.FRONT(nOu[2]);
+    await p.ecrireCatalogue();
+    const ouApres = window.NOTES.find(([c]) => c === 'Material/Enzymes/Catalogue/HindIII.md')[2];
+    dit('et ne la reecrit jamais', /^Location: cong\u00e9lateur 2, tiroir du haut$/m.test(ouApres),
+        (ouApres.match(/^Location:.*$/m) || [])[0] || 'absente');
+    // Une note ecrite avant le passage a l'anglais porte « # Notes du laboratoire ». Si on
+    // ne savait plus le lire, tout ce que son auteur a ecrit remonterait au-dessus du
+    // trait neuf et serait efface au passage suivant.
+    const vieille = window.NOTES.find(([c]) => c === 'Material/Enzymes/Catalogue/BamHI.md');
+    vieille[2] = vieille[2].replace('# Lab notes', '# Notes du laboratoire')
+        + '\nRecu de Clara, aliquote le 3 mars.\n';
+    vieille[1] = window.FRONT(vieille[2]);
+    await p.ecrireCatalogue();
+    const vApres = window.NOTES.find(([c]) => c === 'Material/Enzymes/Catalogue/BamHI.md')[2];
+    dit('l\u2019ancien trait francais est encore reconnu', /Recu de Clara/.test(vApres)
+        && (vApres.match(/^# Notes du laboratoire$/m) || []).length === 1,
+        (vApres.match(/^#[^\n]*$/mg) || []).join(' | '));
+    dit('en revanche la fiche de stock tranche sur « on l\u2019a »',
+        /^  - "Institut"$/m.test(window.NOTES.find(([c]) => c === 'Material/Enzymes/Catalogue/AatII.md')[2]));
+
+    // --- la langue : anglais par defaut, francais au choix
+    {
+      const avant = localStorage.getItem('atelier-plasmide.reglages');
+      // L'Atelier demarre en anglais (son PREFD), et le plugin dit la meme chose quand
+      // personne n'a choisi : rien n'est ecrit, c'est la lecture qui tranche.
+      // Le nom de la commande dit la langue du plugin mieux qu'un drapeau interne.
+      const cmd = () => (window.COMMANDES || []).find(c => c.id === 'notes-plasmides');
+      const nom = () => { window.FAUSSE_APP.workspace.trigger('layout-change'); return cmd() ? cmd().name : '' };
+      localStorage.removeItem('atelier-plasmide.reglages');
+      dit('sans choix, le plugin parle anglais', /^Import the plasmids/.test(nom()), nom());
+      localStorage.setItem('atelier-plasmide.reglages', JSON.stringify({ lang: 'fr' }));
+      dit('un choix explicite ramene le francais', /^Importer les plasmides/.test(nom()), nom());
+      // La palette garde le nom donne a l'inscription : le plugin le relit quand la
+      // disposition change, donc apres un passage par les reglages de l'Atelier.
+      const enFr = nom();
+      localStorage.setItem('atelier-plasmide.reglages', JSON.stringify({ lang: 'en' }));
+      dit('la palette suit la langue sans relancer Obsidian',
+          /^Import the plasmids/.test(nom()), `${enFr} \u2192 ${nom()}`);
+      // Le numero de REBASE reste colle au nom traduit.
+      const cat = (window.COMMANDES || []).find(c => c.id === 'catalogue-enzymes');
+      dit('et le nom du catalogue garde sa version de REBASE',
+          /^Write the enzyme catalogue to the vault \(REBASE \d+\)$/.test(cat ? cat.name : ''),
+          cat ? cat.name : 'absente');
+      localStorage.setItem('atelier-plasmide.reglages', avant);
+      window.FAUSSE_APP.workspace.trigger('layout-change');
+    }
+
+    // --- un dossier de cartes devient une base de donnees
+    // On y depose deux fichiers, dont un dans un sous-dossier, et on demande la serie.
+    // M13F est dans le coffre et tombe sur les deux : c'est le lien qu'on veut voir
+    // apparaitre des deux cotes.
+    {
+      const m13 = 'GTAAAACGACGGCCAGT';
+      const fond = Array.from({ length: 700 }, (_, i) => 'ACGT'[(i * 3 + (i >> 4)) % 4]).join('');
+      const carte = nom => {
+        const sq = fond.slice(0, 200) + m13 + fond.slice(200);
+        return ['LOCUS       ' + nom + '   ' + sq.length + ' bp ds-DNA circular   09-DEC-2026', 'ORIGIN',
+          ...sq.match(/.{1,60}/g).map((l, i) => String(i * 60 + 1).padStart(9) + ' ' + l.match(/.{1,10}/g).join(' ')),
+          '//'].join('\n');
+      };
+      for (const c of ['Plasmidian/pSERIE.gb', 'Plasmidian/Vieux/pFOND.gb']) {
+        window.FICHIERS_BIN[c] = new TextEncoder().encode(carte(c.split('/').pop().replace('.gb', '')));
+        if (!window.NOTES.some(([x]) => x === c)) window.NOTES.push([c, {}, '']);
+      }
+      const b = await p.ecrireNotesPlasmides();
+      dit('chaque fichier de plasmide du dossier recoit sa note',
+          b.lus === b.total && b.lus >= 2 && b.ratees.length === 0,
+          `${b.lus} lus sur ${b.total}, ${b.neuves} neuves`
+          + (b.ratees.length ? ' · ratees : ' + b.ratees.join(' ; ') : ''));
+      // La note va a cote de son fichier : un dossier a son nom l'eloignerait de la carte.
+      dit('la note est posee a cote de son fichier, sous-dossier compris',
+          window.NOTES.some(([c]) => c === 'Plasmidian/pSERIE.md')
+          && window.NOTES.some(([c]) => c === 'Plasmidian/Vieux/pFOND.md'),
+          window.NOTES.filter(([c]) => /^Plasmidian\/.*\.md$/.test(c)).map(([c]) => c).join(', '));
+      dit('la Base des plasmides est ecrite a cote du dossier', b.base === 'Plasmidian.base', b.base || 'aucune');
+      const laBase = window.ECRITES.find(([c]) => c === 'Plasmidian.base');
+      dit('elle ne retient que les notes de plasmides',
+          laBase && /name: "All plasmids"/.test(laBase[1]) && /Type == "Plasmid"/.test(laBase[1]));
+      // Le lien dans les deux sens : c'est lui qui repond a « quel oligo pour quel
+      // plasmide » dans le graphe et dans les retroliens.
+      const note = window.NOTES.find(([c]) => c === 'Plasmidian/pSERIE.md')[2];
+      dit('la note du plasmide nomme l\u2019amorce du coffre qui y colle',
+          /^Primers:\n  - "\[\[Material\/Primers\/Bob_Oligos\/M13F\]\]"$/m.test(note),
+          (note.match(/^Primers:[\s\S]*?^\w/m) || ['absent'])[0].slice(0, 90));
+      const amorce = window.NOTES.find(([c]) => c === 'Material/Primers/Bob_Oligos/M13F.md')[2];
+      dit('et la note de l\u2019amorce nomme les deux plasmides', b.amorces === 1
+          && /\[\[Plasmidian\/pSERIE\]\]/.test(amorce) && /\[\[Plasmidian\/Vieux\/pFOND\]\]/.test(amorce),
+          (amorce.match(/Plasmids:[\s\S]*?(?=\n\w|\n---)/) || ['absent'])[0].replace(/\n/g, ' '));
+      // Deuxieme passage : rien de neuf, et surtout pas de lien en double.
+      const avantM2 = window.MODIFIEES.length;
+      const b2 = await p.ecrireNotesPlasmides();
+      const bougees = window.MODIFIEES.slice(avantM2).map(([c]) => c).filter(c => /\.md$/.test(c));
+      const amorce2 = window.NOTES.find(([c]) => c === 'Material/Primers/Bob_Oligos/M13F.md')[2];
+      dit('un second passage ne refait ni la note ni le lien',
+          b2.neuves === 0 && b2.inchangees === b2.total
+          && (amorce2.match(/\[\[Plasmidian\/pSERIE\]\]/g) || []).length === 1,
+          `${b2.neuves} neuves, ${b2.remises} remises, ${b2.inchangees} inchangees`
+          + (bougees.length ? ' · bougees : ' + bougees.join(', ') : ''));
+      // Troisieme passage, avec les notes datees d'apres leurs fichiers : le plugin ne
+      // rouvre plus les cartes. Relire, c'est analyser la sequence et redessiner la carte ;
+      // sur un coffre de mille, c'est le quart d'heure contre la seconde.
+      {
+        window.MTIME = {};
+        for (const [c] of window.NOTES) if (/\.md$/.test(c)) window.MTIME[c] = 9;
+        const avantL = window.LECTURES_BIN;
+        // Et pas davantage de notes ouvertes : sur un coffre monte par le reseau, chaque
+        // lecture est un aller-retour. Tout se decide sur les en-tetes qu'Obsidian garde.
+        window.LECTURES_MD = 0;
+        const b3 = await p.ecrireNotesPlasmides();
+        dit('une note plus jeune que son fichier n\u2019est pas relue',
+            window.LECTURES_BIN === avantL && b3.inchangees === b3.total,
+            `${window.LECTURES_BIN - avantL} lecture(s), ${b3.inchangees}/${b3.total} inchangees`);
+        dit('et rien n\u2019est ouvert sur le disque pour le decider',
+            window.LECTURES_MD === 0, `${window.LECTURES_MD} note(s) ouverte(s)`);
+        // Mais une version neuve du plugin refait tout : le bloc d'hier n'est pas celui
+        // d'aujourd'hui, et personne ne va toucher mille fichiers pour le dire.
+        p.reglages.versionNotes = '0.0.1';
+        const b4 = await p.ecrireNotesPlasmides();
+        dit('un plugin de version neuve relit tout de meme',
+            window.LECTURES_BIN > avantL && b4.lus === b4.total,
+            `${b4.lus}/${b4.total} lus`);
+        window.MTIME = {};
+      }
+      // Les numeros deja donnes, lus dans le coffre : deux series independantes.
+      {
+        window.NOTES.push(['Material/Plasmids/Lab/pTEST1.md',
+          { Name: 'pTEST1', Type: 'Plasmid', Code: 19, 'Available at': ['lab'] }, '']);
+        window.NOTES.push(['Material/Plasmids/Outside/pTEST2.md',
+          { Name: 'pTEST2', Type: 'Plasmid', Code: 1569, 'Available at': ['Institut'] }, '']);
+        const pris = p.codesPris();
+        // Le numero est celui du catalogue du laboratoire : on ne compte que les siens.
+        // Le 1569 de la note du dehors ne doit pas entrer dans la serie.
+        dit('seuls les numeros du laboratoire sont comptes',
+            Math.max(...pris.lab) === 19 && !pris.lab.includes(1569),
+            'labo ' + pris.lab.sort((a, b) => b - a).slice(0, 3).join(', '));
+        dit('et un plasmide deja au coffre est reconnu a son nom',
+            pris.noms.has('ptest1'), [...pris.noms].slice(0, 4).join(', '));
+      }
+
+      // La resistance se lit sur la carte, telle que SnapGene nomme ses elements :
+      // « NeoR/KanR » en donne deux, « AmpR promoter » donne AmpR, et lacZ ne donne rien.
+      {
+        const n = p.notePlasmide({ nom: 'pRES', pb: 100, circulaire: true, elements: [
+          { nom: 'NeoR/KanR', type: 'CDS' }, { nom: 'AmpR promoter', type: 'promoter' },
+          { nom: 'lacZ\u03b1', type: 'CDS' }] }, '');
+        const ligne = (n.match(/^Resistance: (.*)$/m) || ['', ''])[1];
+        const lues = ligne.split(', ').filter(Boolean).sort();
+        dit('la resistance se lit dans les elements de la carte',
+            lues.join(',') === 'AmpR,KanR,NeoR', ligne || 'aucune');
+        const vide = p.notePlasmide({ nom: 'pRIEN', pb: 100, circulaire: true,
+          elements: [{ nom: 'lacZ\u03b1', type: 'CDS' }] }, '');
+        dit('et rien n\u2019est invente quand la carte n\u2019en porte pas',
+            /^Resistance:$/m.test(vide), (vide.match(/^Resistance:.*$/m) || ['absent'])[0]);
+      }
+
+      // Les 1562 notes du coffre partage ont ete saisies a la main : leur numero, leur
+      // insert, leur texte font autorite. L'import les enrichit sans rien ecraser — il
+      // remplit ce qui etait vide, ajoute ce qui manquait, et pose son bloc sous le texte.
+      {
+        const c = 'Plasmidian/pINVENTAIRE.dna';
+        const n = 'Plasmidian/pINVENTAIRE.md';
+        const corps = '---\nPlasmid: pINVENTAIRE\nInsert: Af1521\nCode: 7\nResistance: KanR\n'
+                    + 'Size:\nOrigin: Hottiger\n---\n\n# Informations\n\nMacro domain.\n';
+        window.FICHIERS_BIN[c] = window.FICHIERS_BIN['Plasmidian/pGRAND.dna'];
+        if (!window.NOTES.some(([x]) => x === c)) window.NOTES.push([c, {}, '']);
+        window.NOTES.push([n, window.FRONT(corps), corps]);
+        const b = await p.ecrireNotesPlasmides(null, null);
+        dit('une note de l\u2019inventaire est enrichie, pas refaite',
+            b.enrichies.includes('pINVENTAIRE.dna'), b.enrichies.join(', ') || 'aucune');
+        const apres = ([...window.MODIFIEES].reverse().find(([x]) => x === n) || ['', ''])[1];
+        dit('son numero et son insert sont intacts',
+            /^Code: 7$/m.test(apres) && /^Insert: Af1521$/m.test(apres),
+            (apres.match(/^Code:.*$/m) || ['absent'])[0]);
+        dit('ce qu\u2019elle disait deja n\u2019est pas remplace',
+            /^Resistance: KanR$/m.test(apres), (apres.match(/^Resistance:.*$/m) || ['absent'])[0]);
+        dit('le champ vide est rempli par le fichier',
+            /^Size: \d+$/m.test(apres), (apres.match(/^Size:.*$/m) || ['absent'])[0]);
+        dit('le lien vers le fichier est ajoute',
+            /^Link: "\[\[Plasmidian\/pINVENTAIRE\.dna\]\]"$/m.test(apres),
+            (apres.match(/^Link:.*$/m) || ['absent'])[0]);
+        dit('son texte est garde, et le bloc vient dessous',
+            /# Informations\n\nMacro domain\./.test(apres)
+            && apres.indexOf('Macro domain') < apres.search(/^# (Plasmid description|Description du plasmide)$/m),
+            /Macro domain/.test(apres) ? 'texte garde' : 'texte perdu');
+        // Un second passage remplace le bloc au lieu d'en empiler un deuxieme.
+        await p.ecrireNotesPlasmides(null, null);
+        const deux = ([...window.MODIFIEES].reverse().find(([x]) => x === n) || ['', ''])[1];
+        const combien = (deux.match(/^# (Plasmid description|Description du plasmide)$/gm) || []).length;
+        dit('un second import n\u2019empile pas un deuxieme bloc', combien <= 1, combien + ' bloc(s)');
+      }
+
+      // Deux fichiers du meme plasmide ecrivent dans la meme note, et le dernier lu gagne :
+      // la note ne pointe plus que vers lui. L'import doit le dire, sinon c'est un piege.
+      {
+        const pose = c => {
+          window.FICHIERS_BIN[c] = window.FICHIERS_BIN['Plasmidian/pGRAND.dna'];
+          if (!window.NOTES.some(([x]) => x === c)) window.NOTES.push([c, {}, '']);
+        };
+        // Seul, le .xdna est une carte comme une autre.
+        pose('Plasmidian/pSEUL.xdna');
+        const un = await p.cartesDuDossier();
+        dit('le .xdna est lu comme une carte',
+            un.gardes.some(f => f.path === 'Plasmidian/pSEUL.xdna'),
+            un.gardes.map(f => f.extension).join(', '));
+        // Avec un .dna du meme nom a cote, c'est le SnapGene qu'on lit : il garde tout.
+        pose('Plasmidian/pDOUBLE.dna'); pose('Plasmidian/pDOUBLE.gb');
+        const deux = await p.cartesDuDossier();
+        dit('d\u2019un meme plasmide en deux formats, le SnapGene est lu',
+            deux.gardes.some(f => f.path === 'Plasmidian/pDOUBLE.dna')
+            && !deux.gardes.some(f => f.path === 'Plasmidian/pDOUBLE.gb'),
+            deux.gardes.filter(f => /pDOUBLE/.test(f.path)).map(f => f.name).join(', ') || 'aucun');
+        const b = await p.ecrireNotesPlasmides(null, null);
+        dit('et l\u2019autre est signale comme ecarte',
+            b.ecartes.includes('pDOUBLE.gb'), b.ecartes.join(', ') || 'aucun');
+        // Le plasmide prend le nom de son fichier : deux fichiers de noms differents font
+        // deux notes, jamais une seule. Rien a departager de ce cote.
+        pose('Plasmidian/aaa_pauvre.gb'); pose('Plasmidian/zzz_riche.dna');
+        await p.ecrireNotesPlasmides(null, null);
+        const ecrites = [...window.ECRITES, ...window.MODIFIEES].map(([x]) => x);
+        dit('deux fichiers de noms differents font deux notes, pas une',
+            ecrites.includes('Plasmidian/aaa_pauvre.md')
+            && ecrites.includes('Plasmidian/zzz_riche.md'),
+            ecrites.filter(x => /pauvre|riche/.test(x)).join(', ') || 'aucune');
+      }
+
+      // Le .ab1 d'un sequencage : l'Atelier sait le lire, donc on l'ouvre au double-clic,
+      // mais ce n'est pas une carte — l'import ne doit pas le prendre pour un plasmide.
+      {
+        const ext = window.EXTENSIONS || [];
+        dit('le coffre ouvre aussi les .ab1 dans Plasmidian',
+            ext.includes('ab1') && ext.includes('dna') && ext.includes('gb'), ext.join(', '));
+        const c = 'Plasmidian/sequencage.ab1';
+        window.FICHIERS_BIN[c] = new TextEncoder().encode('ABIF');
+        if (!window.NOTES.some(([x]) => x === c)) window.NOTES.push([c, {}, '']);
+        const vus = (await p.plasmidesDuDossier()).map(f => f.path);
+        dit('mais l\u2019import ne le prend pas pour une carte',
+            !vus.includes(c), vus.map(x => x.split('/').pop()).join(', '));
+      }
+
+      // Le tableau d'import : une ligne par plasmide, une colonne a cocher par detenteur.
+      {
+        const fichiers = await p.plasmidesDuDossier();
+        const avantM = window.MODALS.length;
+        // On passe par la commande, comme l'utilisateur : c'est elle qui ouvre le tableau.
+        await (window.COMMANDES || []).find(c => c.id === 'notes-plasmides').callback();
+        await new Promise(r => setTimeout(r, 200));
+        const modal = window.MODALS.slice(avantM).find(m => m.constructor.name === 'ImportPlasmides');
+        dit('la commande ouvre un tableau d\u2019import', !!modal,
+            window.MODALS.slice(avantM).map(m => m.constructor.name).join(', ') || 'aucune fenetre');
+        if (modal) {
+          const el = modal.contentEl;
+          const colonnes = [...el.querySelectorAll('th')].map(e => e.textContent.trim());
+          dit('une colonne par detenteur, plus le fichier, le numero et la provenance',
+              colonnes[0] === 'Fichier' && colonnes[1] === 'Code' && colonnes[2] === 'Origin'
+              && colonnes.includes('lab') && colonnes.includes('Institut'), colonnes.join(' | '));
+          const lignes = [...el.querySelectorAll('tbody tr')];
+          dit('une ligne par plasmide, plus la ligne « pour tous »',
+              lignes.length === fichiers.length + 1,
+              `${lignes.length} lignes pour ${fichiers.length} fichiers`);
+          // La case du haut coche toute la colonne.
+          const casesDe = tr => [...tr.querySelectorAll('input[type=checkbox]')];
+          const tousLab = casesDe(lignes[0])[0];
+          tousLab.checked = true; tousLab.onchange();
+          dit('cocher en haut coche toute la colonne',
+              lignes.slice(1).every(tr => casesDe(tr)[0].checked),
+              lignes.slice(1).map(tr => casesDe(tr)[0].checked).join(', '));
+          // Et une case d'une ligne reste a elle.
+          const une = casesDe(lignes[1])[1];
+          une.checked = true; une.onchange();
+          dit('une case d\u2019une ligne ne touche pas les autres',
+              casesDe(lignes[2] || lignes[1])[1].checked === (lignes.length === 2),
+              'Institut coche sur la premiere seulement');
+          // Le numero du laboratoire. Deux series dans le coffre, celle du labo et celle du
+          // dehors : une ligne cochee « lab » prend la suite de la premiere, les autres la
+          // suite de la seconde. Un plasmide dont le coffre porte deja le nom n'en recoit pas.
+          const numDe = tr => tr.children[1].querySelector('span').textContent;
+          // Ces plasmides ont deja leur note, ecrite plus haut dans le banc : le tableau
+          // ne leur redonne pas de numero, ils en ont un.
+          dit('un plasmide que le coffre connait ne recoit pas de numero',
+              lignes.slice(1).every(tr => numDe(tr) === '\u2014'),
+              lignes.slice(1).map(numDe).join(', '));
+          // Vide de ce qu'il connait, le meme tableau numerote — mais seulement ce qui est
+          // coche « lab » : le numero est celui du catalogue du laboratoire.
+          modal.pris.noms.clear();
+          modal.pris.lab = [19];
+          modal.rafraichirCodes();
+          const avecLab = lignes.slice(1).map(numDe);
+          tousLab.checked = false; tousLab.onchange();
+          const sansLab = lignes.slice(1).map(numDe);
+          dit('coche « lab », le numero suit le catalogue du laboratoire',
+              avecLab[0] === '20', avecLab.join(', '));
+          dit('et deux plasmides ne prennent pas le meme numero',
+              new Set(avecLab).size === avecLab.length, avecLab.join(', '));
+          dit('decoche, il n\u2019y a plus de numero du tout',
+              sansLab.every(x => x === '\u2014'), sansLab.join(', '));
+          tousLab.checked = true; tousLab.onchange();
+
+          // La provenance : texte, avec la meme regle de descente.
+          const quiTous = lignes[0].querySelector('input[type=text]');
+          quiTous.value = 'Équipe Martin'; quiTous.oninput();
+          const qui1 = lignes[1].querySelector('input[type=text]');
+          dit('la provenance tapee pour tous descend dans chaque ligne',
+              qui1.value === 'Équipe Martin', qui1.value);
+          qui1.value = 'Labo Dupont'; qui1.oninput();
+          quiTous.value = 'Personne'; quiTous.oninput();
+          dit('mais une ligne remplie a la main garde la sienne',
+              qui1.value === 'Labo Dupont', qui1.value);
+          // Un detenteur de plus, retenu dans les reglages.
+          const avantLieux = (p.reglages.lieuxPlasmides || []).length;
+          el.querySelector('th button').onclick();
+          await new Promise(r => setTimeout(r, 100));
+          const demande = window.MODALS[window.MODALS.length - 1];
+          dit('le bouton + demande le nom du detenteur',
+              demande && demande.constructor.name === 'NomDuLieu',
+              demande ? demande.constructor.name : 'aucune');
+          if (demande && demande.constructor.name === 'NomDuLieu') {
+            const champ = demande.contentEl.querySelector('input');
+            champ.value = 'Addgene';
+            demande.contentEl.querySelector('button.mod-cta').onclick();
+            await new Promise(r => setTimeout(r, 150));
+            dit('la colonne s\u2019ajoute et le detenteur est retenu',
+                [...el.querySelectorAll('th')].some(e => e.textContent.trim() === 'Addgene')
+                && (p.reglages.lieuxPlasmides || []).length === avantLieux + 1,
+                [...el.querySelectorAll('th')].map(e => e.textContent.trim()).join(' | '));
+            // Les cases cochees avant l'ajout de la colonne survivent au redessin.
+            const apres = [...el.querySelectorAll('tbody tr')];
+            dit('et les cases deja cochees ne sont pas perdues',
+                apres.slice(1).every(tr => tr.querySelectorAll('input[type=checkbox]')[0].checked),
+                apres.slice(1).map(tr => tr.querySelectorAll('input[type=checkbox]')[0].checked).join(', '));
+          } else {
+            dit('la colonne s\u2019ajoute et le detenteur est retenu', false, 'pas de fenetre');
+            dit('et les cases deja cochees ne sont pas perdues', false, 'pas de fenetre');
+          }
+          el.querySelector('button.mod-cta').onclick();
+          await new Promise(r => setTimeout(r, 400));
+          const note = window.NOTES.find(([c]) => c === 'Plasmidian/pSERIE.md')[2];
+          dit('les cases cochees deviennent une liste dans la note',
+              /^Available at:\n  - "lab"\n/m.test(note),
+              (note.match(/^Available at:[\s\S]*?^Location:/m) || ['absent'])[0].replace(/\n/g, ' '));
+          dit('et la provenance est ecrite telle quelle',
+              /^Origin: (Labo Dupont|Équipe Martin|Personne)$/m.test(note),
+              (note.match(/^Origin: .*$/m) || ['absent'])[0]);
+          // Deuxieme import : ce que la note porte deja n'est pas remplace.
+          const avant2 = window.NOTES.find(([c]) => c === 'Plasmidian/pSERIE.md')[2];
+          await p.lancerImport(new Map([['Plasmidian/pSERIE.gb',
+            { disponibleA: ['nulle part'], provenance: 'personne' }]]));
+          await new Promise(r => setTimeout(r, 400));
+          const apres2 = window.NOTES.find(([c]) => c === 'Plasmidian/pSERIE.md')[2];
+          dit('un second import ne remplace pas ce qui est deja ecrit',
+              apres2 === avant2 && !/nulle part/.test(apres2),
+              (apres2.match(/^Origin: .*$/m) || ['absent'])[0]);
+        } else {
+          for (const m of ['une colonne par detenteur, plus le fichier, le numero et la provenance',
+                           'un plasmide que le coffre connait ne recoit pas de numero',
+                           'coche « lab », le numero suit le catalogue du laboratoire',
+                           'et deux plasmides ne prennent pas le meme numero',
+                           'decoche, il n\u2019y a plus de numero du tout',
+                           'une ligne par plasmide, plus la ligne « pour tous »',
+                           'cocher en haut coche toute la colonne',
+                           'une case d\u2019une ligne ne touche pas les autres',
+                           'la provenance tapee pour tous descend dans chaque ligne',
+                           'mais une ligne remplie a la main garde la sienne',
+                           'le bouton + demande le nom du detenteur',
+                           'la colonne s\u2019ajoute et le detenteur est retenu',
+                           'et les cases deja cochees ne sont pas perdues',
+                           'les cases cochees deviennent une liste dans la note',
+                           'et la provenance est ecrite telle quelle',
+                           'un second import ne remplace pas ce qui est deja ecrit'])
+            dit(m, false, 'pas de tableau');
+        }
+      }
+
+      // Le bloc ```plasmide d'une note ordinaire, et le nom qu'il sait resoudre.
+      const bloc = (window.BLOCS || {}).plasmide;
+      const ou = document.createElement('div');
+      if (bloc) await bloc('pSERIE.gb', ou, { sourcePath: 'Manip.md' });
+      dit('un bloc ```plasmide dessine la carte du fichier nomme',
+          !!bloc && !!ou.querySelector('.plasmidian-carte svg'),
+          ou.textContent.slice(0, 80) || 'rien');
+      const cle = document.createElement('div');
+      if (bloc) await bloc('\nfile: [[pSERIE.gb]]', cle, { sourcePath: 'Manip.md' });
+      dit('et lit aussi « fichier: » ou « file: », comme le bloc d’alignement',
+          !!cle.querySelector('.plasmidian-carte svg'), cle.textContent.slice(0, 80) || 'rien');
+      const vide = document.createElement('div');
+      if (bloc) await bloc('pasunplasmide', vide, { sourcePath: 'Manip.md' });
+      dit('et un nom inconnu le dit au lieu de casser la note',
+          /plasmid file|fichier de plasmide/.test(vide.textContent), vide.textContent.slice(0, 60));
+    }
+
+    // --- et l'enzyme du labo arrive jusqu'a l'Atelier
+    // EcoRI est cochee depuis l'essai precedent. On en coche une seconde, choisie HORS des
+    // 128 enzymes d'origine de l'Atelier : celles-la gagnent sur un nom identique
+    // (addEnzymes), donc cocher EcoRI ne prouverait rien a la carte.
+    const dorigine = new Set(vue.api.enzymes().map(e => e.nom.toLowerCase()));
+    const nFond = dorigine.size;
+    const neuve = cat.enzymes.find(e => e.enVente && e.c != null && !e.double && !dorigine.has(e.nom.toLowerCase()));
+    const noteNeuve = window.NOTES.find(([c]) => c === `Material/Enzymes/Catalogue/${neuve.nom}.md`);
+    noteNeuve[2] = noteNeuve[2].replace(/^In_lab: \[\]$/m, 'In_lab:\n  - "lab"');
+    noteNeuve[1] = window.FRONT(noteNeuve[2]);
+    // AatII et SanDI viennent de l'enzymotheque, EcoRI a ete cochee a la main, plus celle-ci
+    // AatII, Bme1580I et SanDI viennent de l'enzymotheque, EcoRI a ete cochee a la main,
+    // plus celle-ci, plus le tube vide que le dossier compte encore : six.
+    dit('les enzymes presentes a n\u2019importe quel lieu sont servies', p.lireEnzymes().length === 6,
+        p.lireEnzymes().map(e => e.name).join(', ') || 'aucune');
+    // une troisieme, cochee mais qui coupe des deux cotes : elle ne doit pas passer
+    const sansCoupe = window.NOTES.find(([c, fm]) => /^Material\/Enzymes\/Catalogue\//.test(c) && fm && fm.Mappable === false);
+    sansCoupe[2] = sansCoupe[2].replace(/^In_lab: \[\]$/m, 'In_lab:\n  - "lab"');
+    sansCoupe[1] = window.FRONT(sansCoupe[2]);
+    dit('une enzyme non cartographiable reste dehors meme cochee', p.lireEnzymes().length === 6,
+        sansCoupe[0].split('/').pop() + ' cochee, servies : ' + p.lireEnzymes().map(e => e.name).join(', '));
+
+    // La Base est la question : ce que sa vue retient est servi, sans filtre de plus. La
+    // vue « All enzymes » donne donc aussi celles qu'aucun lieu ne déclare.
+    {
+      const garde = p.reglages.baseEnzymes;
+      p.reglages.baseEnzymes = 'Material/Enzymes/Catalogue.base#All enzymes';
+      await p.chargeBases();
+      const toutes = p.lireEnzymes().length;
+      p.reglages.baseEnzymes = 'Material/Enzymes/Catalogue.base#At lab';
+      await p.chargeBases();
+      const auLab = p.lireEnzymes().map(e => e.name);
+      dit('la vue choisie de la Base decide seule de ce qui est pose',
+          toutes > 100 && auLab.length > 0 && auLab.length < toutes,
+          `All enzymes ${toutes}, At lab ${auLab.length} (${auLab.slice(0, 3).join(', ')})`);
+      p.reglages.baseEnzymes = garde;
+      await p.chargeBases();
+    }
+
+    // Nommer un jeu : le nom s'ecrit dans les notes des enzymes, donc il survit au
+    // navigateur et se repartage avec le coffre.
+    {
+      const avant = p.reglages.jeu;
+      const combien = await p.nommerJeu('Set 1', ['AatII', 'EcoRI']);
+      const note = window.NOTES.find(([c]) => c === 'Material/Enzymes/Catalogue/AatII.md');
+      dit('nommer un jeu l\u2019ecrit dans les notes des enzymes',
+          combien === 2 && [].concat(note[1].In_lab || []).includes('Set 1'),
+          `${combien} note(s) · In_lab : ${[].concat(note[1].In_lab || []).join(', ')}`);
+      dit('et le jeu devient un choix comme les lieux',
+          p.champsEtJeux().jeux.includes('Set 1'), p.champsEtJeux().jeux.join(', '));
+      p.reglages.jeu = 'Set 1';
+      const posees = p.lireEnzymes().map(e => e.name).sort();
+      dit('le jeu choisi est celui qui est pose sur les cartes',
+          posees.length === 2 && posees.join(', ') === 'AatII, EcoRI', posees.join(', ') || 'aucune');
+      // Un jeu nomme a la main survit a la commande du catalogue : elle reecrit les lieux,
+      // pas ce qu'on a compose.
+      {
+        const b2 = await p.ecrireCatalogue();
+        const apres = window.NOTES.find(([c]) => c === 'Material/Enzymes/Catalogue/AatII.md');
+        dit('la commande du catalogue ne mange pas un jeu nomme a la main',
+            [].concat(apres[1].In_lab || []).includes('Set 1')
+            && [].concat(apres[1].In_lab || []).includes('Institut'),
+            `In_lab : ${[].concat(apres[1].In_lab || []).join(', ') || 'vide'} (${b2.majs} maj)`);
+      }
+
+      // Et le retirer le retire : la valeur quitte les notes, les notes restent.
+      p.reglages.jeu = 'Set 1';
+      dit('on sait combien de notes portent un jeu avant d\u2019y toucher',
+          p.compteJeu('Set 1') === 2, String(p.compteJeu('Set 1')));
+      const ote = await p.retirerJeu('Set 1');
+      const apres = window.NOTES.find(([c]) => c === 'Material/Enzymes/Catalogue/AatII.md');
+      dit('retirer un jeu lui reprend sa valeur, sans toucher a la note',
+          ote === 2 && !p.champsEtJeux().jeux.includes('Set 1')
+          && [].concat(apres[1].In_lab || []).includes('Institut') && /^Name: AatII$/m.test(apres[2]),
+          `In_lab : ${[].concat(apres[1].In_lab || []).join(', ') || 'vide'}`);
+      p.reglages.jeu = avant;
+    }
+
+    const bac = document.body.appendChild(document.createElement('div'));
+    bac.className = 'view-content';
+    const vue2 = VueAtelier(bac);
+    await vue2.onOpen();
+    const duCoffre = vue2.api.enzymes().filter(e => e.duCoffre);
+    const laNeuve = duCoffre.find(e => e.nom === neuve.nom);
+    dit('l\u2019Atelier les connait a l\u2019ouverture d\u2019une vue',
+        !!laNeuve && laNeuve.c === neuve.c && laNeuve.c2 === neuve.c2,
+        duCoffre.map(e => `${e.nom} ${e.site} ${e.c}/${e.c2}`).join(', ') || 'aucune');
+    dit('y compris celle de l\u2019enzymotheque qui n\u2019est plus en vente',
+        duCoffre.some(e => e.nom === 'SanDI' && e.site === 'GGGWCCC' && e.c === 2),
+        duCoffre.filter(e => e.nom === 'SanDI').map(e => `${e.site} ${e.c}/${e.c2}`).join('') || 'absente');
+    // Elles sont dans la base comme les autres : c'est la propriete de lieu qui dit si on
+    // les a, pas le fait d'etre fournies avec le logiciel.
+    const fond2 = vue2.api.enzymes().filter(e => !e.duCoffre).map(e => e.nom);
+    const sansNote = fond2.filter(n => !window.NOTES.some(([c]) => c === `Material/Enzymes/Catalogue/${n}.md`));
+    dit('les enzymes fournies avec l\u2019Atelier sont dans la base, elles aussi',
+        fond2.length > 100 && sansNote.length === 0,
+        `${fond2.length} fournies · sans note : ${sansNote.slice(0, 5).join(', ') || 'aucune'}`);
+    dit('les enzymes d\u2019origine gagnent sur un nom identique',
+        !vue2.api.enzymes().find(e => e.nom === 'EcoRI').duCoffre,
+        `${nFond} d\u2019origine, ${vue2.api.enzymes().length} au total, EcoRI pr\u00e9sente mais pas reprise`);
+  }
+
+  // --- les reglages du plugin : tout y est, comme pour n'importe quel plugin d'Obsidian
+  // L'Atelier avait son panneau coulissant ; ici les reglages d'un plugin ont une fenetre,
+  // et c'est la qu'on les cherche. Donc ils doivent tous y etre, et agir sur la vue ouverte.
+  {
+    const onglet = window.ONGLET_REGLAGES;
+    dit('le plugin a bien un onglet de reglages', !!onglet);
+    if (onglet) {
+      window.OPTIONS = [];
+      onglet.display();
+      const noms = window.OPTIONS.map(o => o.nom);
+      const par = n => window.OPTIONS.find(o => o.nom === n);
+      dit('la langue est le premier reglage', noms.indexOf('Langue') === 1 && window.OPTIONS[0].titre,
+          noms.slice(0, 3).join(' | '));
+      dit('les conditions de Tm y sont, avec leurs quatre champs',
+          ['Conditions de calcul des Tm', 'Sel monovalent Na\u207a + K\u207a + Tris/2 (mM)',
+           'Mg\u00b2\u207a (mM)', 'dNTP totaux (mM)', 'Amorce (nM)'].every(n => noms.includes(n)),
+          noms.filter(n => /Tm|mM|nM/.test(n)).join(' | ') || 'aucun');
+      dit('la table de codons et la couleur d\u2019accent aussi',
+          noms.includes('Table de codons par d\u00e9faut') && noms.includes('Couleur d\u2019accent'),
+          noms.join(' | ').slice(0, 120));
+      // Le coffre se règle par ses Bases et les noms qui changent d'un labo à l'autre.
+      {
+        const coffre = window.OPTIONS.filter(o => !o.titre
+          && noms.indexOf(o.nom) > noms.indexOf('Les amorces')).map(o => o.nom);
+        dit('le coffre tient en ses Bases, ses noms de champs, le jeu et le dossier des plasmides',
+            coffre.join(' | ') === 'Base des amorces | Propri\u00e9t\u00e9s des s\u00e9quences | Base des enzymes | Jeu pos\u00e9 sur les cartes | Inventaires d\u2019enzymes | Dossier des plasmides'
+            && !document.querySelector('details'),
+            coffre.join(' | '));
+      }
+
+      // Une question, une liste : la Base se choisit, son chemin ne se retape pas.
+      {
+        const avant = p.reglages.dossiersAmorces.slice();
+        const amo = par('Base des amorces').controles.find(x => x.type === 'liste');
+        dit('la Base des amorces se choisit dans une liste',
+            amo && Object.keys(amo.options).includes('Primers.base'),
+            amo ? Object.keys(amo.options).join(' | ') : 'aucune liste');
+        amo.change('Primers.base');
+        dit('et le reglage retient ce qu\u2019on a choisi',
+            p.reglages.dossiersAmorces.join() === 'Primers.base', p.reglages.dossiersAmorces.join(' | '));
+        p.reglages.dossiersAmorces = avant;
+
+        // Catalogue.base a plusieurs vues : chacune est une entree, parce qu'elles ne
+        // disent pas la meme chose.
+        const enz = par('Base des enzymes').controles.find(x => x.type === 'liste');
+        dit('une Base a plusieurs vues en donne une par vue',
+            enz && Object.keys(enz.options).some(k => /Catalogue\.base#/.test(k)),
+            enz ? Object.keys(enz.options).filter(k => /#/.test(k)).join(' | ') || 'aucune vue' : 'aucune liste');
+
+        // Le jeu se choisit parmi ce que les notes portent vraiment.
+        const jeu = par('Jeu pos\u00e9 sur les cartes').controles.find(x => x.type === 'liste');
+        dit('et les jeux proposes sont ceux que les notes portent',
+            jeu && Object.keys(jeu.options).includes('lab') && Object.keys(jeu.options).includes(''),
+            jeu ? Object.keys(jeu.options).map(k => k || '(tous)').join(' | ') : 'aucune liste');
+      }
+
+      // Le reglage agit sur la vue ouverte, tout de suite : c'est ce qui distingue une
+      // fenetre de reglages d'un formulaire qui demande de redemarrer.
+      const lang = par('Langue').controles[0];
+      lang.change('en');
+      await new Promise(r => setTimeout(r, 250));
+      dit('changer la langue depuis les reglages change la vue ouverte',
+          /Primers/.test(racine.querySelector('#viewtabs').textContent),
+          racine.querySelector('#viewtabs').textContent.trim().slice(0, 60));
+      window.OPTIONS = [];
+      onglet.display();
+      const preset = window.OPTIONS.find(o => o.nom === 'Tm conditions');
+      dit('et les reglages se relisent dans la nouvelle langue', !!preset,
+          window.OPTIONS.map(o => o.nom).slice(0, 4).join(' | '));
+      // Une seule langue, mesuree sur ce que la fenetre affiche vraiment : un reste de
+      // francais dans un nom ou une explication est un oubli de traduction.
+      {
+        // Des marqueurs qui n'existent pas en anglais : accents, guillemets, et des mots
+        // outils francais. « folder » ou « enzyme » ne prouvent rien, eux.
+        const fr = /[éèêàçùûôîœ«»]|\b(les|la|des|une|du|aux|dans|pour|avec|qui|que|coffre|amorces?|jeux?)\b/i;
+        const restes = window.OPTIONS
+          .flatMap(o => [[o.nom, o.nom], [o.nom, o.desc]])
+          .filter(([, x]) => x && fr.test(x) && !/^Material\/|\.base|^In_lab$/.test(x));
+        dit('et plus un mot de francais dans la fenetre',
+            restes.length === 0,
+            restes.slice(0, 4).map(([n, x]) => `${n} → ${String(x).slice(0, 48)}`).join(' | ') || 'aucun');
+      }
+      if (preset) {
+        const liste = preset.controles[0];
+        const pcr = Object.keys(liste.options).find(k => k === 'pcr');
+        liste.change(pcr);
+        dit('un jeu de conditions pose les quatre valeurs d\u2019un coup',
+            p.prefsAtelier().tmMg === 1.5 && p.prefsAtelier().tmDntp === 0.8,
+            `Mg ${p.prefsAtelier().tmMg} · dNTP ${p.prefsAtelier().tmDntp}`);
+      }
+      // Et le bouton qui remet d'aplomb remet aussi la langue.
+      window.OPTIONS = [];
+      onglet.display();
+      const reset = window.OPTIONS.find(o => o.controles.some(x => x.type === 'bouton'));
+      reset.controles.find(x => x.type === 'bouton').clic();
+      await new Promise(r => setTimeout(r, 250));
+      dit('le bouton Retablir remet les reglages d\u2019affichage d\u2019aplomb',
+          p.prefsAtelier().tmMg === 0 && p.prefsAtelier().lang === 'fr'
+          && /Amorces/.test(racine.querySelector('#viewtabs').textContent),
+          `Mg ${p.prefsAtelier().tmMg} · langue ${p.prefsAtelier().lang}`);
+    }
+  }
+
+  // --- la section Enzymes, relue pour Obsidian
+  // L'Atelier ouvre sur ses 128 enzymes fournies et renvoie vers son outil « Importer ».
+  // Dans un coffre, les enzymes viennent des notes du catalogue, et ce sont celles qu'on a
+  // qui comptent : c'est la liste par defaut, chacune mene a sa fiche, et la phrase sur
+  // l'« Importer » est remplacee par celle qui dit ou se reglent vraiment les enzymes.
+  {
+    vue.notesEnz = null;   // comme une vue rouverte apres l'ecriture du catalogue
+    const ong = racine.querySelector('#viewtabs [data-view="enz"]');
+    if (ong) {
+      ong.click();
+      await new Promise(r => setTimeout(r, 300));
+      vue.lienEnzymes();
+      const sel = racine.querySelector('#enzSrc') || racine.querySelector('#enzSrcPop');
+      dit('la liste par defaut est celle du coffre, pas les 128 enzymes fournies',
+          (sel && sel.value === 'user') || /Les enzymes du coffre/.test(racine.textContent),
+          sel ? `${sel.value} (${sel.selectedOptions[0]?.textContent})` : 'select absent');
+      const liens = [...racine.querySelectorAll('#v-enz .lien-note')];
+      dit('chaque enzyme de la liste mene a sa fiche du coffre', liens.length > 0,
+          `${liens.length} lien(s) · ${[...racine.querySelectorAll('#v-enz [data-e]')].length} enzyme(s)`);
+      if (liens.length) {
+        const n0 = window.OUVERTS.length;
+        liens[0].onclick({ preventDefault() {} });
+        dit('et le lien ouvre bien la note du catalogue',
+            window.OUVERTS.length > n0 && /Material\/Enzymes\/Catalogue\//.test(window.OUVERTS.at(-1)),
+            window.OUVERTS.at(-1) || 'rien ouvert');
+      }
+      const vEnz = racine.querySelector('#v-enz');
+      dit('la phrase qui renvoyait vers l\u2019outil Importer est remplacee',
+          /Les enzymes pos\u00e9es sur les cartes/.test(vEnz.textContent)
+          && !/s\u2019importent dans l\u2019outil/.test(vEnz.textContent),
+          (racine.querySelector('#v-enz p.sub') || {}).textContent?.slice(0, 90) || 'phrase absente');
+    }
+  }
+
+  // --- les amorces par Base, comme les enzymes
+  {
+    const garde = p.reglages.dossiersAmorces;
+    p.reglages.dossiersAmorces = ['Material/Primers'];
+    const parDossier = p.lireAmorces().length;
+    p.reglages.dossiersAmorces = ['Primers.base#Celles qui servent'];
+    await p.chargeBases();
+    const parBase = p.lireAmorces();
+    dit('une Base peut dire quelles amorces le plugin lit',
+        parBase.length > 0 && parBase.length < parDossier && parBase.every(a => a.seq),
+        `dossier ${parDossier}, Base ${parBase.length}`);
+    // Une Base dit quoi lire, pas ou ecrire : le dossier vient de son propre filtre.
+    dit('et l\u2019amorce neuve sait quand meme ou aller',
+        p.dossierAmorces() === 'Material/Primers', p.dossierAmorces() || 'nulle part');
+    p.reglages.dossiersAmorces = garde;
+    await p.chargeBases();
+
+    // Pareil pour les enzymes : le catalogue s'écrit dans le dossier de la Base choisie.
+    const gardeE = p.reglages.baseEnzymes;
+    window.NOTES.push(['Ailleurs.base', {}, 'views:\n  - name: "Tout"\n    filters:\n      and:\n        - file.inFolder("Labo/Enzymes")\n']);
+    p.reglages.baseEnzymes = 'Ailleurs.base';
+    await p.chargeBases();
+    const ici = p.dossierCatalogue();
+    p.reglages.baseEnzymes = '';
+    dit('le catalogue d’enzymes s’ecrit la ou la Base regarde',
+        ici === 'Labo/Enzymes' && p.dossierCatalogue() === p.reglages.dossierEnzymes,
+        `avec Base : ${ici} · sans : ${p.dossierCatalogue()}`);
+    window.NOTES.pop();
+    p.reglages.baseEnzymes = gardeE;
+    await p.chargeBases();
+  }
+
+  // --- une Base comme inventaire
+  // Un dossier dit « ces notes-la » ; une Base dit « celles-la, et seulement si... ».
+  // C'est la facon d'Obsidian de decrire un ensemble de notes, reglee dans son editeur de
+  // Bases, et le plugin n'a pas a inventer une syntaxe de filtre a cote.
+  {
+    const garde = p.reglages.inventaires;
+    p.reglages.inventaires = ['Material/Enzymes/Enzymoth\u00e8que-Institut > Institut'];
+    await p.chargeBases();
+    const parDossier = p.lireInventaire().stock;
+    dit('par dossier, le tube vide compte comme une enzyme qu\u2019on a',
+        parDossier.has('XhoI'), [...parDossier.keys()].join(', '));
+
+    p.reglages.inventaires = ['Material/Enzymes/Institut.base#At Institut > Institut'];
+    await p.chargeBases();
+    const parBase = p.lireInventaire();
+    dit('par Base, on ne garde que ce que ses filtres gardent',
+        !parBase.stock.has('XhoI') && parBase.stock.has('AatII'),
+        [...parBase.stock.keys()].join(', '));
+    dit('et le lieu reste celui de la ligne de reglage',
+        (parBase.stock.get('AatII') || [{}])[0].inv?.lieu === 'Institut',
+        (parBase.stock.get('AatII') || [{}])[0].inv?.lieu || 'aucun');
+    dit('aucune Base n\u2019est signalee comme introuvable', parBase.vides.length === 0,
+        parBase.vides.join(' | ') || 'aucune');
+
+    // Une Base qu'on ne sait pas lire est dite, pas devinee : poser sur une carte des
+    // enzymes qu'on n'a pas serait pire que de ne rien poser.
+    window.NOTES.push(['Material/Enzymes/Bizarre.base', {}, 'views:\n  - name: "X"\n    filters:\n      and:\n        - file.hasTag("truc")\n']);
+    p.reglages.inventaires = ['Material/Enzymes/Bizarre.base > Institut'];
+    await p.chargeBases();
+    const bizarre = p.lireInventaire();
+    dit('un filtre non compris est nomme, pas devine',
+        bizarre.stock.size === 0 && /file\.hasTag/.test(bizarre.vides.join(' ')),
+        bizarre.vides.join(' | ') || 'rien signale');
+    p.reglages.inventaires = garde;
+    await p.chargeBases();
+  }
+
+  // --- un chemin accentue, ecrit des deux facons
+  // macOS ecrit « Enzymotheque » avec un e et un accent separes ; une chaine tapee dans un
+  // reglage est composee. Les deux s'affichent pareil et ne sont pas egales.
+  {
+    const regle = p.reglages.inventaires;
+    const compose = 'Material/Enzymes/Enzymoth\u00e8que-Institut > Institut';
+    const decompose = 'Material/Enzymes/Enzymothe\u0300que-Institut > Institut';
+    dit('les deux ecritures sont bien differentes', compose !== decompose
+        && compose.normalize('NFC') === decompose.normalize('NFC'));
+    p.reglages.inventaires = [compose];
+    const a = p.lireInventaire().stock.size;
+    p.reglages.inventaires = [decompose];
+    const b = p.lireInventaire().stock.size;
+    dit('un dossier accentue est trouve des deux facons', a === 4 && b === 4, `compose ${a}, decompose ${b}`);
+
+    p.reglages.inventaires = ['Material/Enzymes/Enzymoteque-Institut > Institut'];
+    const v = p.lireInventaire();
+    dit('un chemin mal ecrit est signale, pas rendu vide en silence',
+        v.stock.size === 0 && v.vides.length === 1, v.vides.join(', ') || 'rien signale');
+    // un dossier qui existe et n'a pas de note est un tiroir pas encore inventorie
+    window.DOSSIERS.push('Material/Enzymes/Vide');
+    p.reglages.inventaires = ['Material/Enzymes/Vide > tiroir'];
+    dit('un dossier existant mais vide ne declenche pas d\u2019alerte',
+        p.lireInventaire().vides.length === 0, p.lireInventaire().vides.join(', ') || 'aucune alerte');
+    p.reglages.inventaires = regle;
+  }
+
+  // --- la selection suit la couleur du theme
+  {
+    const sel = getComputedStyle(hote).getPropertyValue('--sel').trim();
+    const obs = getComputedStyle(document.body).getPropertyValue('--text-selection').trim();
+    dit('la selection vient de --text-selection d\u2019Obsidian', sel === obs, sel + ' vs ' + obs);
+    dit('elle est translucide', /rgba\([^)]*,\s*0?\.\d+\s*\)|\/\s*0?\.\d+/.test(sel), sel);
+  }
+
+  // --- une seule langue, mesuree sur ce que le logiciel dit vraiment
+  // t() note ici toute phrase qui le traverse sans traduction quand la langue est l'anglais.
+  // On rejoue alors tout ce qui parle : les reglages, la vue, les boutons, les notes du
+  // catalogue, la note du plasmide, le bilan des amorces.
+  {
+    globalThis.__PLASMIDIAN_SANS_TRAD = [];
+    // Par le chemin normal : c'est reglePref qui previent la vue ouverte, et c'est elle
+    // qui retraduit ce qui est deja a l'ecran.
+    const avant = window.REGLAGES['atelier-plasmide.reglages'];
+    p.reglePref('lang', 'en');
+    await new Promise(r => setTimeout(r, 200));
+
+    window.OPTIONS = [];
+    window.ONGLET_REGLAGES.display();
+    const r = p.reglages;
+    const jeuAvant = r.jeu;
+    r.jeu = 'Institut';
+    window.OPTIONS = [];
+    window.ONGLET_REGLAGES.display();   // avec le bouton « Retirer ce jeu »
+    r.jeu = jeuAvant;
+
+    vue.decorer();
+    p.lireAmorces();
+    await p.ecrireCatalogue();
+    await p.enregistrerDocument(vue.api, vue.file);
+    await p.nommerJeu('Set EN', ['AatII']);
+    await p.retirerJeu('Set EN');
+    const M = Plugin.MODALES;
+    new M.BilanAmorces(window.FAUSSE_APP,
+      { creees: [{ name: 'x', desc: 'y', note: 'Material/Primers/x.md' }],
+        deja: [{ nom: 'z', chemin: 'Material/Primers/z.md', note: 'z', num: 1, lieu: '' }] },
+      'Plasmidian/pGRAND.md').open();
+    new M.DemandeNom(window.FAUSSE_APP, 'x', () => {}).open();
+    new M.Confirme(window.FAUSSE_APP, 'x', ['y'], 'z', () => {}).open();
+    new M.AmorcesReconnues(window.FAUSSE_APP, vue,
+      [{ nom: 'M13F', seq: 'GTAAAACGACGGCCAGT', desc: '', note: 'Material/Primers/M13F.md',
+         debut: 120, len: 17, sens: 1, sites: 2, ou: '121-137' }]).open();
+
+    // Le panneau de droite, lui aussi : il parle au nom du plugin.
+    {
+      const bac2 = document.createElement('div');
+      document.body.appendChild(bac2);
+      const pan = VueRecherche(bac2);
+      await pan.onOpen();
+      const ch = bac2.querySelector('textarea'), bt = bac2.querySelector('button');
+      ch.value = 'GGATCCTTAATTAAGCGC';
+      await bt.onclick();
+      const avantFR = [];
+      const w2 = document.createTreeWalker(bac2, NodeFilter.SHOW_TEXT);
+      for (let n = w2.nextNode(); n; n = w2.nextNode()) {
+        const x = (n.nodeValue || '').trim();
+        if (x.length > 2 && /[éèêàçùûôîœ«»]|\b(Chercher|Aucune?|plasmides?|Lecture|dans|les|sur|coffre|cherchées)\b/.test(x)) avantFR.push(x.slice(0, 80));
+      }
+      ch.value = 'TTTTTTTTTTTTTTTTTTTT';
+      await bt.onclick();
+      const w3 = document.createTreeWalker(bac2, NodeFilter.SHOW_TEXT);
+      for (let n = w3.nextNode(); n; n = w3.nextNode()) {
+        const x = (n.nodeValue || '').trim();
+        if (x.length > 2 && /[éèêàçùûôîœ«»]|\b(Chercher|Aucune?|plasmides?|Lecture|dans|les|sur|coffre|cherchées)\b/.test(x)) avantFR.push(x.slice(0, 80));
+      }
+      dit('le panneau de recherche parle anglais', !avantFR.length, avantFR.slice(0, 2).join(' | ') || 'aucun reste');
+      bac2.remove();
+    }
+
+    // Et ce que la vue affiche, onglet par onglet, outil par outil, avec une selection
+    // posee : la barre du bas n'existe que si quelque chose est selectionne.
+    // Le juge n'est plus une liste de mots francais mais le dictionnaire lui-meme : un
+    // texte affiche qui est encore une CLE francaise n'a pas ete traduit.
+    const i18n = vue.api.i18n ? vue.api.i18n() : {};
+    // Le dictionnaire du plugin comble les trous de celui de l'Atelier, il ne le corrige
+    // pas : « Retablir », c'est Redo dans sa barre d'outils et Restore sur notre bouton.
+    dit('le plugin n\u2019ecrase pas les traductions de l\u2019Atelier',
+        i18n['R\u00e9tablir'] === 'Redo' && Plugin.T_EN['R\u00e9tablir'] === 'Restore',
+        i18n['R\u00e9tablir'] + ' / ' + Plugin.T_EN['R\u00e9tablir']);
+    // Et la meme phrase ne se dit pas de deux facons de part et d'autre du pont : une
+    // divergence afficherait deux libelles differents pour un meme reglage. Sauf
+    // « Retablir », qui nomme deux boutons differents.
+    const DEUX_SENS = ['R\u00e9tablir'];
+    const ecarts = Object.keys(Plugin.T_EN)
+        .filter(k => i18n[k] !== undefined && i18n[k] !== Plugin.T_EN[k] && !DEUX_SENS.includes(k));
+    dit('et il dit les memes phrases comme lui', !ecarts.length,
+        ecarts.map(k => k + ' : ' + i18n[k] + ' / ' + Plugin.T_EN[k]).join(' | ') || 'aucun ecart');
+    const donnees = [...new Set(window.NOTES.flatMap(([, fm]) => Object.values(fm || {})
+      .flatMap(v => [].concat(v)).filter(v => typeof v === 'string' && v.length > 3)))];
+    const frDOM = [];
+    // Un plasmide circulaire assez long, avec un CDS : la mutagenese dirigee, la table de
+    // codons et les panneaux de resultat n'existent pas sans lui.
+    {
+      const sq = Array.from({ length: 4000 }, (_, i) => 'ACGT'[(i * 7 + (i >> 3)) % 4]).join('');
+      const lg = [];
+      for (let i = 0; i < sq.length; i += 60) lg.push(String(i + 1).padStart(9) + ' ' + sq.slice(i, i + 60).match(/.{1,10}/g).join(' '));
+      vue.api.ouvrirOctets(new TextEncoder().encode(
+        'LOCUS       pLANGUE                 4000 bp    DNA     circular SYN 09-DEC-2026\n'
+        + 'FEATURES             Location/Qualifiers\n     CDS             200..700\n'
+        + '                     /label="orfLangue"\nORIGIN\n' + lg.join('\n') + '\n//\n'), 'pLANGUE.gb');
+      await new Promise(r => setTimeout(r, 200));
+    }
+    vue.api.selectionner(186, 589);
+    // Juger un noeud, c'est d'abord se demander s'il a l'air francais : accent, cle du
+    // dictionnaire, ou mot francais sans accent. L'immense majorite des noeuds (des bases,
+    // des nombres, de l'anglais) tombe a la premiere question et ne coute rien. Les 2 400
+    // valeurs du coffre, elles, ne sont retirees que des noeuds deja suspects — les
+    // chercher dans chaque noeud de chaque panneau faisait des milliards de comparaisons,
+    // et le banc n'en finissait plus.
+    const MOTS_FR = /\b(Traduire|Colorer|Copier|Couper|Coller|Ouvrir|Fermer|Ajouter|Retirer|Supprimer|Modifier|Remplacer|Chercher|Enregistrer|Importer|Exporter|Nommer|Aucune?|Toutes?|Tous|Suivant|Carte|Outils|Fichier|Amorces|Jeu|pb|Vider|Poser|Lancer|Effacer|Annuler|Valider|Situer)\b/;
+    // Une cle dont l'anglais est identique au francais (« Gel », « PCR », « Tm ») ne prouve
+    // rien : seules comptent celles qui ont vraiment une autre forme.
+    const suspect = x => (i18n[x] && i18n[x] !== x) || /[éèêàçùûôîœ«»]/.test(x) || MOTS_FR.test(x);
+    const juge = x => {
+      if (!suspect(x)) return null;
+      // Ce que le coffre dit de lui-meme — « Séquençage », « Oligo_box_1 » — est une
+      // donnee, pas de l'interface : la langue du plugin n'a pas a y toucher.
+      let y = x;
+      for (const v of donnees) if (v && y.includes(v)) y = y.split(v).join(' ');
+      y = y.trim();
+      return y && suspect(y) ? y.slice(0, 120) : null;
+    };
+    // Le texte ET ce qui s'affiche au survol ou se lit a voix haute : les infobulles sont
+    // restees francaises longtemps parce que personne ne les regardait.
+    const regarde = () => {
+      const w = document.createTreeWalker(racine, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        if (/^(SCRIPT|STYLE)$/.test(n.parentElement?.tagName || '')) continue;
+        const x = (n.nodeValue || '').trim();
+        const mauvais = x && juge(x);
+        if (mauvais) frDOM.push(mauvais);
+      }
+      for (const e of racine.querySelectorAll('[title],[aria-label],[placeholder],[data-tip]')) {
+        for (const a of ['title', 'aria-label', 'placeholder', 'data-tip']) {
+          const x = (e.getAttribute(a) || '').trim();
+          const mauvais = x && juge(x);
+          if (mauvais) frDOM.push(a + ' : ' + mauvais);
+        }
+      }
+    };
+    const pause = (ms = 40) => new Promise(r => setTimeout(r, ms));
+    // L'observateur qui retraduit passe au tour suivant : on lui laisse ce tour avant de
+    // juger, sinon on lit l'ecran d'avant.
+    await pause();
+    regarde();
+    // Le menu du clic droit : il n'est dessine qu'a l'ouverture, et l'Atelier ne le
+    // retraduit pas lui-meme.
+    for (const sel of ['#seq', '#map', '#v-enz', '#v-primers']) {
+      const e = racine.querySelector(sel);
+      if (!e) continue;
+      e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 200, clientY: 200 }));
+      await pause(); regarde();
+    }
+    // Chaque onglet, chaque outil, et dans chaque outil ce qui se coche, se choisit, se
+    // remplit : un panneau de resultat n'existe pas tant qu'on ne lui donne rien.
+    for (const b of racine.querySelectorAll('#viewtabs button, #toolbar button[data-tool]')) {
+      b.click(); await pause(80); regarde();
+      const panneau = racine.querySelector('#v-tool') || racine;
+      for (const d of panneau.querySelectorAll('details')) d.open = true;
+      for (const i of panneau.querySelectorAll('input[type=text],input:not([type]),textarea')) {
+        i.value = /seq|amorce|primer|ACGT/i.test((i.id || '') + (i.placeholder || ''))
+          ? 'ACGTACGTACGTACGTACGTAAGGCCTTAACCGGTT' : '60';
+        i.dispatchEvent(new Event('input', { bubbles: true }));
+        i.dispatchEvent(new Event('change', { bubbles: true }));
+        await pause(); regarde();
+      }
+      for (const i of panneau.querySelectorAll('input[type=radio],input[type=checkbox]')) {
+        i.click(); await pause(); regarde();
+      }
+      for (const l of panneau.querySelectorAll('select')) {
+        for (const o of [...l.options]) {
+          l.value = o.value; l.dispatchEvent(new Event('change', { bubbles: true }));
+          await pause(); regarde();
+        }
+      }
+    }
+    // Les fiches qui ne s'ouvrent qu'apres une action — creer un element, creer une
+    // amorce, reconnaitre les elements — et le tiroir de gauche.
+    const remplit = async (panneau) => {
+      for (const i of panneau.querySelectorAll('input[type=text],input:not([type]),textarea')) {
+        i.value = /seq|amorce|primer|ACGT/i.test((i.id || '') + (i.placeholder || ''))
+          ? 'ACGTACGTACGTACGTACGTAAGGCCTTAACCGGTT' : '60';
+        i.dispatchEvent(new Event('input', { bubbles: true }));
+        i.dispatchEvent(new Event('change', { bubbles: true }));
+        await pause(); regarde();
+      }
+    };
+    for (const sel of ['#v-feat', '#v-primers', '#v-enz', '#v-orf', '#v-hist', '#rail']) {
+      const panneau = racine.querySelector(sel);
+      if (!panneau) continue;
+      for (const b of panneau.querySelectorAll('button,a')) {
+        const txt = (b.textContent || '') + (b.getAttribute('aria-label') || '');
+        if (/suppr|delete|vider|clear|retirer|remove|fermer|close/i.test(txt)) continue;
+        b.click(); await pause(70);
+        for (const d of racine.querySelectorAll('details')) d.open = true;
+        regarde(); await remplit(racine);
+      }
+    }
+    // Le mélange réactionnel, copié en bloc : plusieurs lignes dans un seul nœud, qui ne
+    // passent pas par le dictionnaire de l'Atelier.
+    {
+      const toast = racine.querySelector('#toast');
+      toast.textContent = ['Mélange PCR — Q5 High-Fidelity (NEB)', '60 réactions, excédent 50 % (×90)',
+        'Volume par tube : 60 µL (protocole constructeur 50 µL, ×1,2)', 'Eau : 30 µL', 'Tampon 5X : 12 µL',
+        'Amorce F 10 µM : 3 µL', 'Matrice (1 pg–10 ng de plasmide, ou 50–250 ng d’ADN génomique) : 1,2 µL',
+        'ADN (jusqu’à 1 µg (1 µL)) : 1 µL', 'Vecteur + insert (50 ng de vecteur, insert 3:1) : 2 µL',
+        'Total préparé : 5400 µL'].join('\n');
+      await pause();
+      const reste = juge(toast.textContent);
+      dit('le melange reactionnel se copie en anglais', !reste, reste || 'aucun reste');
+      toast.textContent = '';
+    }
+    window.FR_VUE = [...new Set(frDOM)];
+    window.BARRE = (racine.querySelector('#selinfo')?.textContent || '') + ' || '
+      + (racine.querySelector('#selact')?.textContent || '') + ' || '
+      + (racine.querySelector('#setinfo')?.textContent || '');
+    dit('et la vue ne dit plus un mot de francais', frDOM.length === 0,
+        window.FR_VUE.slice(0, 5).join(' | ') || 'aucun');
+
+    // Les messages passagers s'effacent avant qu'un parcours les voie. On les pose dans
+    // #toast tels que l'Atelier les écrit (trStr les rend inchangés, faute de règle), et on
+    // laisse l'observateur les retraduire. Relevés dans interface/150-actions.js.
+    {
+      const toast = racine.querySelector('#toast');
+      const restes = [];
+      for (const m of [
+        'Aucune amorce reconnue. Une par ligne : un nom et une séquence, séparés par une virgule, un point-virgule ou une tabulation.',
+        '3 amorces ajoutées · 1 déjà connue · 2 lignes écartées : a, b',
+        '1 amorce ajoutée',
+        'Ce document n’a pas d’amorce.',
+        'Ces amorces sont déjà dans la bibliothèque.',
+        '« F1 » ne s’hybride nulle part sur « pGRAND » : il faut 15 bases exactes côté 3′.',
+        '« F1 » est déjà posée ici.',
+        '« F1 » posée en 120..139, mais elle s’hybride à 2 endroits : la PCR donnera plusieurs produits.',
+        '« F1 » retirée de la bibliothèque',
+        'Bibliothèque d’amorces vidée',
+      ]) {
+        toast.textContent = m;
+        await new Promise(r => setTimeout(r, 0));
+        const x = toast.textContent;
+        if (/[éèêàçùûôîœ«»]|\b(amorces?|ligne|bibliothèque|déjà)\b/i.test(x)) restes.push(x.slice(0, 60));
+      }
+      toast.textContent = '';
+      dit('les messages de la bibliotheque d’amorces parlent anglais', restes.length === 0,
+          restes.slice(0, 3).join(' | ') || 'aucun reste');
+    }
+
+    // Les commandes de la palette suivent la langue : elles sont reenregistrees.
+    const cmds = (window.COMMANDES || []).map(c => c.name).join(' | ');
+    dit('les commandes de la palette suivent la langue',
+        /Open Plasmidian/.test(cmds) && !/Ouvrir/.test(cmds), cmds.slice(0, 90) || 'aucune');
+    // L'icone de la recherche est a nous : Obsidian n'a pas de loupe a double helice.
+    dit('la recherche a son icone loupe-ADN',
+        !!(window.ICONES || {})['plasmidian-loupe-adn']
+        && /circle/.test(window.ICONES['plasmidian-loupe-adn'])
+        && VueRecherche(document.createElement('div')).getIcon() === 'plasmidian-loupe-adn',
+        Object.keys(window.ICONES || {}).join(', ') || 'aucune icone posee');
+    dit('et le bouton du ruban aussi',
+        p.ruban && /Open Plasmidian/.test(p.ruban.getAttribute('aria-label') || ''),
+        p.ruban ? p.ruban.getAttribute('aria-label') : 'aucun');
+    dit('et la loupe de la recherche aussi',
+        p.rubanRecherche && /Search for a sequence/.test(p.rubanRecherche.getAttribute('aria-label') || ''),
+        p.rubanRecherche ? p.rubanRecherche.getAttribute('aria-label') : 'aucune');
+    // Et la langue s'arrete a l'interface : aucune note du coffre n'est touchee.
+    const avantNotes = window.ECRITES.length;
+    dit('changer de langue ne touche aucune note du coffre',
+        window.ECRITES.length === avantNotes && !window.MODALS.some(
+          m => /Rewrite|R\u00e9\u00e9crire/.test(m.contentEl.textContent || '')),
+        `${window.ECRITES.length} ecriture(s), ${window.MODALS.length} fenetre(s)`);
+
+    // --- la grille d'alignement, dans la vraie vue : le clavier, le defilement et l'anglais.
+    // jsdom n'a pas de mise en page ; ici la grille a une largeur, donc une fenetre visible.
+    {
+      let g = 7; const sq = Array.from({ length: 3000 }, () => 'ACGT'[(g = (g * 1103515245 + 12345) % 2147483648) >> 16 & 3]).join('');
+      vue.api.ouvrirOctets(new TextEncoder().encode('>pALN\n' + sq + '\n'), 'pALN.fasta');
+      const lu = sq.slice(300, 800) + (sq[800] === 'A' ? 'C' : 'A') + sq.slice(801, 1100) + 'GATTACA' + sq.slice(1100, 1400);
+      const q$ = x => racine.querySelector(x), pause = t => new Promise(r => setTimeout(r, t));
+      const regle = (el, v) => { if (el.type === 'checkbox') el.checked = v; else el.value = v;
+        for (const t of ['input', 'change']) el.dispatchEvent(new Event(t, { bubbles: true, composed: true })) };
+      q$('#toolbar [data-tool="aln"]').click(); await pause(50);
+      const md = q$('input[name="al_mode"][value="ref"]');   // le balayage de langue l'a laisse sur « Rechercher »
+      md.checked = true; md.dispatchEvent(new Event('change', { bubbles: true, composed: true })); await pause(50);
+      const pa = [...racine.querySelectorAll('#al-ref option')].find(o => /pALN/.test(o.textContent));
+      regle(q$('#al-ref'), pa.value); regle(q$('[data-alpaste]'), true); await pause(20);
+      for (const c of racine.querySelectorAll('[data-alq]')) if (c.checked) regle(c, false);
+      regle(q$('#al-t'), '>lue\n' + lu); q$('[data-act="aln-run"]').click(); await pause(400);
+      const lettres = () => q$('#toolout .matrk[data-r="r"]')?.textContent.length || 0;
+      dit('la grille ne dessine que sa fenetre', lettres() > 50 && lettres() < 1500, `${lettres()} lettres sur 3007 colonnes`);
+      q$('[data-act="ma-diff"][data-d="1"]').click(); await pause(50);
+      q$('[data-act="ma-diff"][data-d="1"]').click(); await pause(50);
+      const bx = q$('.mabox').getBoundingClientRect(), mk = [...racine.querySelectorAll('.matrk .mmo')].map(e => e.getBoundingClientRect());
+      dit('la difference suivante est amenee a l’ecran, alignee sur toutes les lignes',
+          q$('#ma-dn').textContent === '2 / 2' && mk.length === 3 && mk.every(r => Math.abs(r.left - mk[0].left) < 1 && r.left > bx.left && r.right < bx.right),
+          q$('#ma-dn').textContent + ', x = ' + mk.map(r => r.left.toFixed(1)).join(' '));
+      // la graduation 1 100 doit tomber sur la 1 100e base : apres l'insertion, c'est la colonne 1 100
+      const gr = [...racine.querySelectorAll('.ruler i')].find(i => i.textContent.replace(/\D/g, '') === '1100')?.getBoundingClientRect().left;
+      dit('la regle tombe sur la bonne base', Math.abs(gr + mk[0].width - mk[0].left) < 1.5, `graduation ${gr?.toFixed(1)}, insertion ${mk[0].left.toFixed(1)}`);
+      q$('[data-b="find"]').click(); await pause(20);
+      regle(q$('#ma-q'), sq.slice(1090, 1110)); q$('#ma-q').focus();
+      q$('#ma-q').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, composed: true, cancelable: true })); await pause(50);
+      dit('Entree cherche dans la grille, par-dessus une breche', q$('#ma-qn').textContent === '1 / 1' && !!q$('.mhc'), q$('#ma-qn').textContent);
+      q$('.mabox').scrollLeft = 1e6; await pause(100);
+      const fin = q$('#toolout .matrk[data-r="r"]').textContent;
+      dit('le defilement redessine jusqu’au bout', fin.endsWith(sq.slice(-40)), fin.slice(-12));
+      const fr = [];
+      for (const b of ['go', 'disp', 'tr']) { q$(`[data-b="${b}"]`).click(); await pause(30);
+        const w = document.createTreeWalker(q$('#toolout'), NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n; n = w.nextNode()) if (/[éèêàçùûôîœ«»]|\b(les?|la|des|une?|Cadres?|Brin|pb|Aller)\b/.test(n.nodeValue)) fr.push(n.nodeValue.trim());
+        for (const e of racine.querySelectorAll('#toolout [title],#toolout [aria-label]')) for (const a of ['title', 'aria-label'])
+          if (/[éèêàçùûôîœ«»]|\b(les?|la|des|une?)\b/.test(e.getAttribute(a) || '')) fr.push(a + ' : ' + e.getAttribute(a)) }
+      dit('la grille d’alignement parle anglais', fr.length === 0, [...new Set(fr)].slice(0, 12).join(' | ') || 'aucun reste');
+    }
+
+    // --- plusieurs sequences entre elles, dans un vrai Web Worker, et le bloc d'une note
+    {
+      const q$ = x => racine.querySelector(x), pause = t => new Promise(r => setTimeout(r, t));
+      const md = q$('input[name="al_mode"][value="multi"]');
+      md.checked = true; md.dispatchEvent(new Event('change', { bubbles: true, composed: true })); await pause(50);
+      const ta = q$('#al-mt'), noms = ['p1', 'p2', 'p3'], prot = ['MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ', 'MKTAYIAKQRQISFVKRQLEERLGLIEVQ', 'MKSAYIAKQREISFVKSHFSRQLDERLGLIEVQ'];
+      ta.value = prot.map((s, i) => `>${noms[i]}\n${s}`).join('\n');
+      ta.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      let ouvriers = 0; const W0 = window.Worker; window.Worker = class extends W0 { constructor(...a) { super(...a); ouvriers++ } };
+      q$('[data-act="aln-multi"]').click();
+      for (let i = 0; i < 40 && !q$('#toolout .mahead'); i++) await pause(50);
+      window.Worker = W0;
+      dit('des proteines s’alignent entre elles, hors du fil de l’interface',
+          ouvriers === 1 && /FVK----RQL/.test(q$('#toolout .matrk[data-r="0"]')?.textContent || ''), `${ouvriers} worker, ${q$('#toolout')?.textContent.slice(0, 60)}`);
+      q$('[data-b="disp"]').click(); await pause(20); const lg = q$('[data-ma="al_logo"]');
+      lg.checked = true; lg.dispatchEvent(new Event('change', { bubbles: true, composed: true })); await pause(50);
+      const tx = q$('.malogo'), lc = q$('#toolout .matrk[data-r="r"]>span');
+      dit('le logo est cale sur les colonnes de la grille', !!tx && Math.abs(tx.getBoundingClientRect().left - lc.getBoundingClientRect().left) < 1
+          && Math.abs(tx.getBoundingClientRect().width - lc.getBoundingClientRect().width) < 3, tx && `${tx.getBoundingClientRect().width.toFixed(1)} / ${lc.getBoundingClientRect().width.toFixed(1)}`);
+      const fr = [], mots = /[éèêàçùûôîœ«»]|\b(les?|la|des|une?|Copier|Enregistrer|pb)\b/;
+      for (const b of ['disp', 'exp']) { if (q$(`[data-b="${b}"]`).getAttribute('aria-pressed') !== 'true') q$(`[data-b="${b}"]`).click(); await pause(30);
+        const w = document.createTreeWalker(q$('#v-tool'), NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n; n = w.nextNode()) if (mots.test(n.nodeValue)) fr.push(n.nodeValue.trim());
+        for (const e of racine.querySelectorAll('#v-tool [title],#v-tool [aria-label],#v-tool [data-tip]')) for (const a of ['title', 'aria-label', 'data-tip'])
+          if (/[éèêàçùûôîœ«»]|\b(les?|la|des|une?)\b/.test(e.getAttribute(a) || '')) fr.push(a + ' : ' + e.getAttribute(a)) }
+      dit('l’alignement multiple parle anglais', fr.length === 0, [...new Set(fr)].slice(0, 12).join(' | ') || 'aucun reste');
+      const bloc = (window.BLOCS || {}).alignement, poser = async src => { const d = document.body.appendChild(document.createElement('div')); d.style.width = '700px'; await bloc(src, d, { sourcePath: 'Manip.md' }); return d };
+      const ok = await poser('titre: Origine\nposition: 3350\n>ref\nACGTACGTACGTACGTACGT\n>lue\nACGTACGTAC-TACGTACGT');
+      const sr = ok.querySelector('.plasmidian-alignement')?.shadowRoot, box = sr?.querySelector('.mabox')?.getBoundingClientRect();
+      const g0 = [...(sr?.querySelectorAll('.ruler i') || [])].find(i => i.textContent.replace(/\D/g, '') === '3360');
+      const del = sr?.querySelector('.mm')?.getBoundingClientRect();
+      dit('un bloc ```alignement dessine la grille dans la note, numerotee comme l’original',
+          !!box && box.height > 60 && box.height < 400 && !!g0 && Math.abs(g0.getBoundingClientRect().left - del.left) < 1.5,
+          box ? `${box.width.toFixed(0)} x ${box.height.toFixed(0)}, 3360 a ${g0?.getBoundingClientRect().left.toFixed(1)}, breche a ${del?.left.toFixed(1)}` : ok.textContent);
+      window.NOTES.push(['Seq/f.aln', {}, 'CLUSTAL W\n\na  MKT-W\nb  MKTYW\n']);
+      const gf = window.FAUSSE_APP.vault.getFiles; window.FAUSSE_APP.vault.getFiles = () => [...gf(), { path: 'Seq/f.aln', name: 'f.aln', basename: 'f', extension: 'aln' }];
+      const fic = await poser('title: Fichier\nfile: [[f.aln]]');
+      dit('et lit un fichier d’alignement du coffre', fic.querySelector('.plasmidian-alignement')?.shadowRoot.querySelectorAll('.marow').length === 4, fic.textContent);
+      window.FAUSSE_APP.vault.getFiles = gf; window.NOTES.pop();
+      const ko = await poser('>a\nACGT\n>b\nAC');
+      dit('un bloc mal forme le dit au lieu de casser la note', /aligned|align/.test(ko.textContent) && !/ne sont pas/.test(ko.textContent), ko.textContent);
+      vue.api.ouvrirAlignement('titre: Origine\nposition: 3350\n>ref\nACGTACGTACGTACGTACGT\n>lue\nACGTACGTAC-TACGTACGT'); await pause(50);
+      dit('le bloc s’ouvre dans l’outil', /Origine/.test(q$('#toolout .mahead')?.textContent || ''), q$('#toolout')?.textContent.slice(0, 80));
+      for (const d of [ok, fic, ko]) d.remove();
+    }
+
+    const manque = [...new Set(globalThis.__PLASMIDIAN_SANS_TRAD)];
+    dit('tout ce que le plugin dit a sa traduction anglaise', manque.length === 0,
+        manque.slice(0, 5).map(x => x.slice(0, 50)).join(' | ') || 'aucune phrase sans traduction');
+    globalThis.__PLASMIDIAN_SANS_TRAD = null;
+    p.reglePref('lang', 'fr');
+    window.REGLAGES['atelier-plasmide.reglages'] = avant;
+  }
+
+  // --- localStorage
+  let ls = 'ok';
+  try { localStorage.setItem('atelier-plasmide.banc', '1'); localStorage.removeItem('atelier-plasmide.banc') }
+  catch (e) { ls = e.message }
+  dit('localStorage utilisable', ls === 'ok', ls);
+
+  rendre();
+} catch (e) { dit('le banc va jusqu\u2019au bout', false, e && (e.stack || e.message)); rendre() } })();
+
+function rendre() {
+  const ko = res.filter(l => l.startsWith('ÉCHEC')).length;
+  const txt = res.join('\n') + '\n\n' + (res.length - ko) + '/' + res.length + (ko ? '  — ' + ko + ' ÉCHEC(S)' : '  — tout passe');
+  document.getElementById('rapport').textContent = txt;
+  document.getElementById('etat').textContent = '  ' + (res.length - ko) + '/' + res.length;
+  window.RESULTATS = { lignes: res, echecs: ko };
+  console.log(txt);
+}
+document.getElementById('basculer').onclick = () => {
+  document.body.className = document.body.classList.contains('theme-dark') ? 'theme-light' : 'theme-dark';
+};
+</script>

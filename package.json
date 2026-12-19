@@ -1,0 +1,10 @@
+{
+  "name": "atelier-plasmide-obsidian",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Plasmidian : plugin Obsidian de l'Atelier Plasmide. Le code de l'Atelier est dans atelier/src.",
+  "scripts": {
+    "construire": "node scripts/construire.mjs",
+    "verifier": "node tests/construction.mjs"
+  }
+}

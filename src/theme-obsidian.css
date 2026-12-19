@@ -1,0 +1,82 @@
+/* Le thème. Collé APRÈS la feuille de l'Atelier, donc il gagne.
+   Les 68 couleurs écrites en dur dans src/coque.html sont toutes dans le bloc :root /
+   data-theme — mesuré : grep -oE '#[0-9a-fA-F]{3,8}' sur coque.html donne 71 occurrences,
+   dont 3 dans le <head> qu'on ne garde pas. Les variables CSS traversent la frontière du
+   shadow root : il suffit donc de les redéfinir sur :host.
+
+   Le sélecteur ci-dessous est :host([data-theme]) et pas :host, pour une raison de poids :
+   la feuille de l'Atelier, dont le :root devient :host à la construction, a un bloc
+   :host([data-theme="dark"]) qui pèse plus qu'un :host simple. Un :host nu se ferait battre
+   en thème sombre par les couleurs de l'Atelier. À poids égal, c'est l'ordre qui tranche,
+   et le thème vient après. L'attribut data-theme est toujours posé sur l'hôte (suivreTheme).
+
+   Ce qui est repris d'Obsidian : le chrome (fonds, texte, traits, accent, polices) et la
+   sélection. Une sélection ne dit rien sur la séquence — c'est l'endroit où vous avez
+   cliqué — donc elle a sa place du côté du thème, et Obsidian a déjà une couleur pour ça
+   (--text-selection, celle de la sélection de texte dans l'éditeur).
+   Ce qui reste à l'Atelier : les couleurs de données (enzymes, amorces, ORF, gel, codons).
+   Elles disent quelque chose sur la séquence ; un gel d'agarose est noir chez tout le monde. */
+
+:host([data-theme]) {
+  /* chrome */
+  --bg: var(--background-secondary);
+  --chrome: var(--background-secondary-alt);
+  --panel: var(--background-primary);
+  --fg: var(--text-normal);
+  --muted: var(--text-muted);
+  --line: var(--background-modifier-border);
+  --line-strong: var(--text-faint);
+  --tick: var(--text-faint);
+  /* accent */
+  --accent: var(--interactive-accent);
+  --accent-ink: var(--text-on-accent);
+  --accent-soft: color-mix(in srgb, var(--interactive-accent) 16%, transparent);
+  /* la sélection : celle du thème. Repli sur l'accent dilué si le thème d'Obsidian ne
+     définit pas --text-selection ; --sel doit rester translucide, c'est une surbrillance
+     posée PAR-DESSUS les bases, et un aplat opaque les cacherait. */
+  --sel: var(--text-selection, color-mix(in srgb, var(--interactive-accent) 24%, transparent));
+  --sel-line: var(--interactive-accent);
+  /* états */
+  --ok: var(--text-success);
+  --bad: var(--text-error);
+  --bad-soft: color-mix(in srgb, var(--text-error) 18%, transparent);
+  /* polices : celles d'Obsidian, parce que les deux fontes distantes de coque.html
+     (Archivo, IBM Plex Mono) ne sont pas chargées ici — voir LISEZMOI. */
+  --ui: var(--font-interface);
+  --mono: var(--font-monospace);
+
+  display: block;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* Les polices distantes (Archivo, IBM Plex Mono) ne sont pas chargées ici : l'Atelier les
+   nomme en premier dans --ui et --mono, et le navigateur passerait au repli. On prend
+   celles d'Obsidian à la place — voir LISEZMOI. */
+
+/* La règle « body{margin:0;background:var(--bg);…} » de la feuille de l'Atelier ne
+   s'applique plus : dans un shadow root, le sélecteur body ne désigne rien. On la remet
+   sur le div qui tient ce rôle — et c'est lui que document.body renvoie, parce que
+   textW() mesure les étiquettes de la carte dans getComputedStyle(document.body).font. */
+.corps {
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.4 var(--ui);
+}
+
+/* La barre d'onglets de documents de l'Atelier fait doublon avec celle d'Obsidian : un
+   onglet d'Obsidian = un plasmide. On masque les onglets de documents et le bouton « + »,
+   on garde les onglets de travail (.work : un gel, un clonage en cours), qui n'ont pas
+   d'équivalent côté Obsidian, et toute la barre fichier #quicktools. */
+#doctabs .dtab:not(.work),
+.dnew { display: none !important }
+
+/* Lien posé par le plugin sur les amorces venues du coffre (voir relierAuxNotes). */
+.lien-note {
+  color: var(--text-accent, var(--interactive-accent));
+  cursor: pointer;
+  font-size: 12px;
+  text-decoration: none;
+}
+.lien-note:hover { text-decoration: underline }

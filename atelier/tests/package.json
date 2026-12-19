@@ -1,0 +1,12 @@
+{
+  "name": "biomolviewer-tests",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "test": "node construction.mjs && node core.mjs && node dom.mjs && node langue.mjs && node messages.mjs && node carte.mjs"
+  },
+  "dependencies": {
+    "jsdom": "^24.1.3",
+    "puppeteer-core": "^25.16.0"
+  }
+}
